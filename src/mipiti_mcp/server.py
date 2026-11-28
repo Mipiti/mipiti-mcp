@@ -8125,9 +8125,9 @@ def _json_value(raw: str, name: str, kind: type, example: str) -> Any:
 #: them: a wait of at most 50 seconds, a page of at most 200 questions or
 #: answers (50 by default), and the threats read's page of at most 200
 #: objectives (25 by default).
-_BEHAVIOURAL_VIEWS = ("full", "status", "questions", "answers")
+_BEHAVIOURAL_VIEWS = ("full", "status", "questions", "answers", "regeneration_reading")
 #: The views read a page at a time.
-_PAGED_VIEWS = ("questions", "answers")
+_PAGED_VIEWS = ("questions", "answers", "regeneration_reading")
 _WAIT_MAX_SECONDS = 50
 _QUESTIONS_PAGE_DEFAULT = 50
 _THREATS_PAGE_DEFAULT = 25
@@ -8204,7 +8204,8 @@ async def get_behavioural_model(
     server_version: str,
     model_id: str,
     ctx: Context,
-    view: Literal["full", "status", "questions", "answers"] = "full",
+    view: Literal["full", "status", "questions", "answers",
+                  "regeneration_reading"] = "full",
     wait_seconds: int = 0,
     offset: int = 0,
     limit: int = _QUESTIONS_PAGE_DEFAULT,
@@ -8228,26 +8229,25 @@ async def get_behavioural_model(
     ``certifications_awaiting_consent`` show work owed: estimate
     ``confirm_behavioural_model`` first.
 
-    ``view="status"`` serves no IR and no questions: use it to follow an
-    extraction. ``view="questions"``: that and the open questions from
+    ``view="status"``: no IR, no questions; to follow an extraction. ``view="questions"``: that and the open questions from
     ``offset``, ``limit`` of them (default 50, at most 200), with ``total``
     and ``next_offset``. ``view="answers"``: every answer stored on the
-    model, standing ones first in the order given, then those a later fact
-    replaced (each with ``replaced_by``), paged the same way, with
-    ``standing_total``, and without the IR or the model's entities. Read it
-    to review or correct the answers a model holds: a ``full`` read of a
-    large model cuts its answers first. A page may end early to stay within the size bound
+    model, standing first, then those a later fact replaced (``replaced_by``),
+    paged the same way, with ``standing_total``, without the IR. Read it to
+    review a model's answers: a ``full`` read of a large model cuts them first. ``view="regeneration_reading"``: the
+    last regeneration's independent reading, paged the same way, with
+    ``quoted_answers`` of ``standing_answers``. A page may end early to stay within the size bound
     (``truncated``): read on from ``next_offset`` until it is null.
-    ``wait_seconds`` (0 to 50) waits for the job's state, pass or calls
-    completed to change, sending progress meanwhile; at once when no job runs. Read again after
-    ``poll_after_seconds``.
+    ``wait_seconds`` (0 to 50) waits for the job to move, sending progress;
+    at once when none runs. Read again after ``poll_after_seconds``.
 
     Args:
         model_id: ID of the threat model.
-        view: ``full`` (default), ``status``, ``questions`` or ``answers``.
+        view: ``full`` (default), ``status``, ``questions``, ``answers`` or
+            ``regeneration_reading``.
         wait_seconds: 0 (default) answers at once.
-        offset: ``questions`` and ``answers`` views only.
-        limit: ``questions`` and ``answers`` views only.
+        offset: the paged views only.
+        limit: the paged views only.
     """
     if view not in _BEHAVIOURAL_VIEWS:
         raise ToolError(f"view must be one of {', '.join(_BEHAVIOURAL_VIEWS)}.")
