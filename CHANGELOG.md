@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.117.0] - 2026-11-28
+
+### Added
+
+- feat: `get_behavioural_model` serves the last regeneration's independent reading (`view="regeneration_reading"`). (#419)
+
 ## [0.116.0] - 2026-11-28
 
 ### Added
