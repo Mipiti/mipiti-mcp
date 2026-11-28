@@ -1051,6 +1051,22 @@ async def test_the_questions_view_is_read_a_page_at_a_time() -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_regeneration_reading_view_is_read_a_page_at_a_time() -> None:
+    """The latest regeneration's independent reading is paged by element, so a
+    large reading is read whole however large it is."""
+    client = _client(get_behavioural_model={"view": "regeneration_reading", "total": 900,
+                                            "next_offset": 400, "quoted_answers": 312,
+                                            "standing_answers": 2348})
+    with patch("mipiti_mcp.server._get_client", return_value=client):
+        out = await server.get_behavioural_model(
+            server_version="0", model_id="tm-1", ctx=AsyncMock(),
+            view="regeneration_reading", offset=200, limit=200)
+    client.get_behavioural_model.assert_awaited_once_with(
+        "tm-1", view="regeneration_reading", offset=200, limit=200)
+    assert out["next_offset"] == 400 and out["quoted_answers"] == 312
+
+
+@pytest.mark.asyncio
 async def test_the_answers_view_is_read_a_page_at_a_time() -> None:
     """The stored answers are paged without the IR, so a large model's answers
     are read whole however large the model is."""
