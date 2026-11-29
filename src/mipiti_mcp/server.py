@@ -4665,7 +4665,9 @@ async def submit_findings(
             - ``title`` (str): short summary of the gap.
             - ``description`` (str): what is missing and why it matters.
             - ``severity`` (str): finding severity (e.g., "low"/"medium"/"high"/"critical").
-            - ``checked_locations`` (list): files/paths inspected.
+            - ``checked_locations`` (list): the places inspected, each an object
+              ``{"file": path, "start_line": n, "end_line": n, "snippet": text}``
+              (lines and snippet optional; a field of another name is refused).
             - ``checked_patterns`` (list): patterns/signals searched for.
             - ``expected_evidence`` (str): what implemented evidence would have looked like.
             Must parse as a JSON array; a single object or malformed JSON is rejected.
