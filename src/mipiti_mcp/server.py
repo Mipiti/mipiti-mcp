@@ -7819,6 +7819,8 @@ async def decide_proposal(
     expires_at: str = "",
     record_only: bool = False,
     amended_text: str = "",
+    model_version: int = 0,
+    accept_removals: str = "",
     evidence: str = "",
 ) -> dict:
     """Accept or reject a proposal, or reconsider a rejected one. Call this
@@ -7871,6 +7873,11 @@ async def decide_proposal(
         amended_text: Wording the accepted assumption takes (at most 1000
             characters). Only with ``decision="accept"`` on an ``assumption``
             proposal. Empty (default) keeps the proposal's wording.
+        model_version: For a behavioural model's proposal (an id starting
+            ``bp-``): the model version it was read over, required. Accept is
+            its acceptance, reject its decline, reconsider withdraws a decline.
+        accept_removals: For accepting a behavioural proposal: comma-separated
+            ids of every element whose removal or supersession it lists.
 
     Returns ``{proposal, effect}``.
     """
@@ -7879,10 +7886,13 @@ async def decide_proposal(
     if amended_text.strip() and decision != "accept":
         raise ToolError("amended_text applies only to decision='accept'.")
     try:
+        removals = [r.strip() for r in accept_removals.split(",") if r.strip()]
         return await _get_client().decide_proposal(
             model_id, proposal_id, decision, note=note, expires_at=expires_at,
             **({"record_only": True} if record_only else {}),
             **({"amended_text": amended_text.strip()} if amended_text.strip() else {}),
+            **({"model_version": model_version} if model_version else {}),
+            **({"accept_removals": removals} if removals else {}),
         )
     except Exception as exc:
         raise _api_error(exc) from exc
@@ -7918,7 +7928,10 @@ async def decide_proposals(
         decisions: JSON array of ``{"proposal_id", "decision"}``, each
             decision ``accept``, ``reject`` or ``reconsider`` (a rejected
             proposal opened again, as on ``decide_proposal``). Amended
-            wording is accepted one at a time, with ``decide_proposal``.
+            wording is accepted one at a time, with ``decide_proposal``. A
+            behavioural model's proposal (``bp-...``) carries its
+            ``model_version`` (and ``accept_removals``, a list) and is decided
+            one per call: several in one batch are each refused.
         note: Optional note recorded with each decision.
         expires_at: ISO 8601 date accepted assumptions lapse (as on
             ``decide_proposal``).
@@ -7939,7 +7952,12 @@ async def decide_proposals(
                 and d.get("decision") in ("accept", "reject", "reconsider")):
             raise ToolError("each decision is an object with a proposal_id and a decision "
                             "of 'accept', 'reject' or 'reconsider'.")
-        items.append({"proposal_id": str(d["proposal_id"]).strip(), "decision": d["decision"]})
+        item = {"proposal_id": str(d["proposal_id"]).strip(), "decision": d["decision"]}
+        if d.get("model_version"):
+            item["model_version"] = int(d["model_version"])
+        if d.get("accept_removals"):
+            item["accept_removals"] = [str(r) for r in d["accept_removals"]]
+        items.append(item)
     try:
         client = _get_client()
         started = await client.start_decide_proposals(

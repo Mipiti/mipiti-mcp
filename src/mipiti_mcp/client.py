@@ -3279,6 +3279,7 @@ class MipitiClient:
     async def decide_proposal(
         self, model_id: str, proposal_id: str, decision: str, note: str = "",
         expires_at: str = "", record_only: bool = False, amended_text: str = "",
+        model_version: int = 0, accept_removals: list[str] | None = None,
     ) -> dict:
         """POST /api/models/{model_id}/proposals/{proposal_id}/decide.
 
@@ -3291,6 +3292,10 @@ class MipitiClient:
         whose detail carries ``escalation_id``.
         """
         body: dict[str, Any] = {"decision": decision, "note": note}
+        if model_version:
+            body["model_version"] = model_version
+        if accept_removals:
+            body["accept_removals"] = list(accept_removals)
         if expires_at:
             body["expires_at"] = expires_at
         if record_only:
