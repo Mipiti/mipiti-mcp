@@ -9,6 +9,13 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.118.0] - 2026-11-29
+
+### Added
+
+- `decide_proposal` and `decide_proposals` decide a behavioural model's proposal over the model version it was read over. (#421)
+- `submit_findings` documents the shape of a checked location. (#421)
+
 ## [0.117.0] - 2026-11-28
 
 ### Added
