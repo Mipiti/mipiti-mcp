@@ -9002,6 +9002,80 @@ async def decline_behavioural_proposal(
 
 
 @mcp.tool()
+async def get_behavioural_duplicates(server_version: str, model_id: str) -> dict:
+    """Read the pairs of actions a model's behavioural model offers as
+    possible duplicates. Read-only; no side effects.
+
+    ``exact``: two actions stating the same behaviour under other names.
+    ``footprint``: two actions taken by the same classes that change the
+    same fields and send on the same channels but differ in some detail;
+    only the owner can say whether they are one behaviour. A pair decided
+    different is not offered again while neither action changes.
+
+    Returns ``{model_id, model_version, duplicates}``, each duplicate
+    ``{kept, duplicate, kind, model_version}``; decide one with
+    ``decide_behavioural_duplicate``.
+
+    Args:
+        model_id: ID of the threat model.
+    """
+    try:
+        return _dump(await _get_client().get_behavioural_duplicates(model_id))
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
+@_judgment
+async def decide_behavioural_duplicate(
+    server_version: str,
+    model_id: str,
+    kept: str,
+    duplicate: str,
+    same: bool,
+    model_version: int,
+    note: str = "",
+    evidence: str = "",
+) -> dict:
+    """Decide a pair ``get_behavioural_duplicates`` offers. Mutating.
+
+    ``same: true`` merges: ``duplicate`` is dropped, every answer it held is
+    held by ``kept``, and nothing is recorded as missing from the system, so
+    later readings keep what it stated. Merge only where the source shows
+    the two are one behaviour. Merging is a person's decision: a program is
+    refused with 403 and an ``escalation_id``, parked for a person.
+
+    ``same: false`` records the two as different: the pair is not offered
+    again while neither changes. A program's decision is a judgment, refused
+    with 403 and an ``escalation_id`` unless the workspace delegates it.
+
+    On a 403, do not retry: report the ``escalation_id`` and poll
+    ``list_proposals``. 409 ``review_stale`` means the version moved: read
+    the duplicates again. 409 ``referenced``: something names the
+    duplicate; edit it first. 404 ``duplicate_not_offered``. The 409 and
+    404 come back as data, ``{decided: false, http_status, code, message}``.
+
+    Returns ``{model_id, model_version, merged | distinct, kept, duplicate,
+    repointed}``.
+
+    Args:
+        model_id: ID of the threat model.
+        kept: The action kept, as the pair names it.
+        duplicate: The action merged into it, or kept apart.
+        same: Whether the two are one behaviour.
+        model_version: The version the pair was read on.
+        note: Why, recorded with the decision.
+    """
+    if not kept.strip() or not duplicate.strip():
+        raise ToolError("kept and duplicate are required.")
+    try:
+        return _dump(await _get_client().decide_behavioural_duplicate(
+            model_id, kept.strip(), duplicate.strip(), same, model_version, note=note))
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
 async def get_behavioural_links(server_version: str, model_id: str) -> dict:
     """Read the links from a behavioural model's elements and zones to the
     model's assets and trust boundaries. Read-only; no side effects.
