@@ -3257,12 +3257,12 @@ async def get_review_queue(server_version: str) -> dict:
     or revoke it, or to confirm the model), ``position_disagreement`` (an
     attested attacker position a producer would place elsewhere),
     ``behavioural_attacker`` (``get_behavioural_attackers``),
+    ``behavioural_duplicate`` (actions that may state one behaviour twice;
+    ``decide_behavioural_duplicate``),
     ``inventory_judgement`` (``get_inventory_judgements``), or
     ``stale_control`` (an implemented/verified
     control whose assertions have not been checked in 90+ days). Rows are
-    ranked: escalations, then proposals and the behavioural rows by risk
-    tier, then position disagreements, unaccepted assumptions, open
-    assumptions and stale controls. Escalations
+    ranked: escalations first, then by kind and risk tier. Escalations
     and proposals are decided with ``decide_proposal``; an unaccepted
     assumption is accepted with ``submit_attestation``; for each stale
     control, verify its assertions against the codebase. Accepting an
