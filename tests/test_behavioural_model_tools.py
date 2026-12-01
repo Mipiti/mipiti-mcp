@@ -1537,6 +1537,71 @@ async def test_the_decline_tool_forwards_and_refuses_an_empty_id() -> None:
         "tm-1", "P-1", 7, note="wrong")
 
 
+DUPLICATES = BASE + "/duplicates"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_reading_the_duplicates(mock_env: None) -> None:
+    respx.get(DUPLICATES).mock(return_value=httpx.Response(
+        200, json={"model_id": "tm-1", "model_version": 7, "duplicates": [
+            {"kept": "a", "duplicate": "b", "kind": "exact", "model_version": 7}]}))
+    out = await MipitiClient().get_behavioural_duplicates("tm-1")
+    assert out["duplicates"][0]["kind"] == "exact"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_deciding_a_duplicate_sends_the_pair_the_decision_and_the_version(
+        mock_env: None) -> None:
+    route = respx.post(DUPLICATES + "/decide").mock(return_value=httpx.Response(
+        200, json={"model_id": "tm-1", "model_version": 8, "merged": True, "kept": "a",
+                   "duplicate": "b", "repointed": ["cl-1"]}))
+    out = await MipitiClient().decide_behavioural_duplicate("tm-1", "a", "b", True, 7,
+                                                             note="same")
+    assert out["merged"] is True
+    assert _body(route) == {"model_version": 7, "kept": "a", "duplicate": "b", "same": True,
+                            "note": "same"}
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("status,code", [(409, "review_stale"), (409, "referenced"),
+                                         (404, "duplicate_not_offered")])
+async def test_duplicate_refusals_come_back_as_data(
+        mock_env: None, status: int, code: str) -> None:
+    respx.post(DUPLICATES + "/decide").mock(return_value=httpx.Response(
+        status, json={"detail": {"code": code, "message": "m"}}))
+    out = await MipitiClient().decide_behavioural_duplicate("tm-1", "a", "b", False, 7)
+    assert out["decided"] is False and out["http_status"] == status
+    assert out["code"] == code
+
+
+@pytest.mark.asyncio
+async def test_the_duplicate_tools_forward_and_refuse_an_empty_pair() -> None:
+    client = _client(get_behavioural_duplicates={"duplicates": []},
+                     decide_behavioural_duplicate={"distinct": True})
+    with patch("mipiti_mcp.server._get_client", return_value=client):
+        await server.get_behavioural_duplicates(server_version="0", model_id="tm-1")
+        await server.decide_behavioural_duplicate(
+            server_version="0", model_id="tm-1", kept=" a ", duplicate="b", same=False,
+            model_version=7, note="apart")
+        with pytest.raises(ToolError):
+            await server.decide_behavioural_duplicate(
+                server_version="0", model_id="tm-1", kept=" ", duplicate="b", same=True,
+                model_version=7)
+    client.get_behavioural_duplicates.assert_awaited_once_with("tm-1")
+    client.decide_behavioural_duplicate.assert_awaited_once_with(
+        "tm-1", "a", "b", False, 7, note="apart")
+
+
+def test_the_duplicate_tool_text_tells_the_flow() -> None:
+    text = " ".join(_descriptions()["decide_behavioural_duplicate"].split())
+    for word in ("``same: true``", "person's decision", "``escalation_id``", "do not retry",
+                 "``review_stale``", "``referenced``", "``duplicate_not_offered``"):
+        assert word in text, word
+
+
 def test_the_proposal_tool_text_tells_the_flow() -> None:
     text = " ".join(_descriptions()["accept_behavioural_proposal"].split())
     for word in ("part changes", "never whole elements", "``accept_removals``",

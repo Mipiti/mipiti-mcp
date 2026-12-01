@@ -3739,6 +3739,40 @@ class MipitiClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def get_behavioural_duplicates(self, model_id: str) -> dict:
+        """GET /api/models/{model_id}/behavioural-model/duplicates.
+
+        Read-only. The pairs of actions offered as possible duplicates, each
+        ``{kept, duplicate, kind, model_version}``.
+        """
+        return await self._get(self._behavioural(model_id, "/duplicates"))
+
+    async def decide_behavioural_duplicate(
+        self, model_id: str, kept: str, duplicate: str, same: bool, model_version: int,
+        note: str = "",
+    ) -> dict:
+        """POST /api/models/{model_id}/behavioural-model/duplicates/decide.
+
+        Decides an offered pair the same (the duplicate merged into
+        ``kept``) or different, read on ``model_version``.
+
+        A 409 (the version moved, or something names the duplicate) and a
+        404 (the pair is not offered) are answers, not errors: they come
+        back as ``{"decided": False, "http_status": ..., **detail}``. Any
+        other failure, a 403 refusal included, raises.
+        """
+        body: dict[str, Any] = {"model_version": int(model_version), "kept": kept,
+                                "duplicate": duplicate, "same": bool(same)}
+        if note:
+            body["note"] = note
+        resp = await self._request_with_idempotency(
+            "POST", self._behavioural(model_id, "/duplicates/decide"), json=body)
+        if resp.status_code in (404, 409):
+            return {"decided": False, "http_status": resp.status_code,
+                    **self._refusal(resp)}
+        resp.raise_for_status()
+        return resp.json()
+
     async def get_behavioural_links(self, model_id: str) -> dict:
         """GET /api/models/{model_id}/behavioural-model/links.
 
