@@ -9,6 +9,15 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.119.0] - 2026-12-01
+
+### Added
+
+- `get_behavioural_duplicates` reads the pairs of actions a behavioural model offers as possible duplicates. (#423)
+- `decide_behavioural_duplicate` decides such a pair the same (merged) or different. (#423)
+- The server instructions describe both tools and the review queue's duplicate pairs. (#423)
+- The server instructions name every tool, including the behavioural proposal, objective grouping, CWE, export status and control remapping tools they left out. (#423)
+
 ## [0.118.0] - 2026-11-29
 
 ### Added
