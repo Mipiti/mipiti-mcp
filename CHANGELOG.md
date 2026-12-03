@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.119.1] - 2026-12-03
+
+### Changed
+
+- The instructions name the `possible_threat`, `computing` and `pending_statement` risk reasons and what each needs, and say a question awaiting Mipiti's reading is never answered again. (#425)
+
 ## [0.119.0] - 2026-12-01
 
 ### Added
