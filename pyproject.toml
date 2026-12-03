@@ -50,6 +50,9 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# The tests import this checkout's source, never an installed copy of the
+# package that may come from another checkout (tests/test_source_under_test.py).
+pythonpath = ["src"]
 
 # Transitive CVE floors (pinned at compile time only — uv's
 # constraint-dependencies don't ship in the published wheel's metadata,
