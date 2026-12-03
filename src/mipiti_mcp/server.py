@@ -8246,11 +8246,8 @@ async def get_behavioural_model(
     ``needs_answers``, ``extracted``, ``confirmed``, ``stale`` (the
     description changed since) or ``extracting``. ``questions`` are the open
     ones, answered with ``answer_behavioural_questions``; one carrying
-    ``structured`` takes a structured answer, one with ``state:
-    being_read`` was answered and lands when its reading does, and one with
-    ``awaiting_fix`` was answered and is Mipiti's to read: it holds nothing
-    (not in ``owner_questions_open``, never keeping ``generation_ready``
-    false). Neither is answered again. Each carries ``structured_forms``. ``pending_answers``: collected, not extracted. ``ir_hash`` is
+    ``structured`` takes a structured answer, one with ``awaiting_fix`` was
+    answered. Each carries ``structured_forms``. ``pending_answers``: collected, not extracted. ``ir_hash`` is
     what ``confirm_behavioural_model`` names. ``waiting_on`` names what
     settles it, ``waiting_hint`` says how (``reread``:
     ``reread_behavioural_description``). ``extraction.job``: the extraction running in the
