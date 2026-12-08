@@ -2265,6 +2265,29 @@ async def test_a_cite_that_cannot_be_sent_is_refused_before_anything_is(
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_the_hosted_server_reads_no_files_and_asks_for_the_digest(
+        mock_env: None, project) -> None:
+    route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
+    token = server._request_client.set(MipitiClient())
+    try:
+        with pytest.raises(ToolError, match="mipiti-verify cite src/auth.py:3-5"):
+            await server.answer_behavioural_questions(
+                server_version="x", model_id="tm-1",
+                answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                     "cites": [{"path": "src/auth.py", "lines": "3-5"}]}]))
+        assert route.call_count == 0
+        given = [{"path": "src/auth.py", "lines": "3-5", "digest": CITED_DIGEST}]
+        await server.answer_behavioural_questions(
+            server_version="x", model_id="tm-1",
+            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                 "cites": given}]))
+        assert _body(route)["answers"][0]["cites"] == given
+    finally:
+        server._request_client.reset(token)
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None, project) -> None:
     spans = {"spans": [], "unconfirmed": [{"question_id": "q1", "spans": []}]}
     respx.get(BASE + "/cited-spans").mock(return_value=httpx.Response(200, json=spans))
