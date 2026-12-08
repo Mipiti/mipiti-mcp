@@ -3581,6 +3581,21 @@ class MipitiClient:
             body["collect_only"] = True
         return await self._post(self._behavioural(model_id, "/answers"), body)
 
+    async def get_cited_spans(self, model_id: str) -> dict:
+        """GET /api/models/{model_id}/behavioural-model/cited-spans: the code
+        each answer cites, what CI last found there, and the answers left
+        unconfirmed (``unconfirmed``)."""
+        return await self._get(self._behavioural(model_id, "/cited-spans"))
+
+    async def reconfirm_behavioural_answer(
+        self, model_id: str, question_id: str, cites: list[dict], note: str = "",
+    ) -> dict:
+        """POST /api/models/{model_id}/behavioural-model/cited-spans/reconfirm:
+        the answer still holds, read again from the code as it is now."""
+        return await self._post(self._behavioural(model_id, "/cited-spans/reconfirm"),
+                                {"question_id": question_id, "cites": list(cites),
+                                 "note": note})
+
     async def edit_behavioural_element(
         self, model_id: str, collection: str, element: dict,
         model_version: int | None = None, dry_run: bool = False,

@@ -2189,3 +2189,44 @@ async def test_element_edit_tool_returns_dry_run_and_conflict_unreshaped(
         server_version="x", model_id="tm-1", collection="actions",
         element='{"id": "a1"}', ctx=_ctx(), model_version=7)
     assert out == {"changed": False, "http_status": 409, **detail}
+
+
+# ------------------------------------------------------------------
+# The code an answer cites
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_an_answer_carries_the_code_it_cites(mock_env: None) -> None:
+    route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
+    cites = [{"path": "src/auth.py", "lines": "40-44"}]
+    await server.answer_behavioural_questions(
+        server_version="x", model_id="tm-1",
+        answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                             "cites": cites}]))
+    assert _body(route)["answers"][0]["cites"] == cites
+    with pytest.raises(ToolError):
+        await server.answer_behavioural_questions(
+            server_version="x", model_id="tm-1",
+            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                 "cites": [{"path": "src/auth.py"}]}]))
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None) -> None:
+    spans = {"spans": [], "unconfirmed": [{"question_id": "q1", "spans": []}]}
+    respx.get(BASE + "/cited-spans").mock(return_value=httpx.Response(200, json=spans))
+    assert await server.get_unconfirmed_answers(server_version="x", model_id="tm-1") == spans
+    route = respx.post(BASE + "/cited-spans/reconfirm").mock(
+        return_value=httpx.Response(200, json={"question_id": "q1"}))
+    await server.reconfirm_behavioural_answer(
+        server_version="x", model_id="tm-1", question_id="q1",
+        cites='[{"path": "src/auth.py", "lines": "41-45"}]', note="moved down a line")
+    assert _body(route) == {"question_id": "q1",
+                            "cites": [{"path": "src/auth.py", "lines": "41-45"}],
+                            "note": "moved down a line"}
+    with pytest.raises(ToolError):
+        await server.reconfirm_behavioural_answer(
+            server_version="x", model_id="tm-1", question_id="q1", cites="[]")
