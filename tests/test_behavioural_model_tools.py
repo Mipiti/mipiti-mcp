@@ -2196,26 +2196,112 @@ async def test_element_edit_tool_returns_dry_run_and_conflict_unreshaped(
 # ------------------------------------------------------------------
 
 
+CITED = ["def check(op):", "    if op.cls != 'admin':   ", "        raise Denied()"]
+#: The digest of CITED: mipiti-verify's tests assert the same value, so the
+#: two packages hash the same lines the same way.
+CITED_DIGEST = "042f9aed91fb5c80a1a01c4e654c4ffd74f918c63104d43543a0580b5fd7f302"
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    """A project root holding src/auth.py (CITED at lines 3-5) and a .env."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "auth.py").write_text("\n".join(["import os", ""] + CITED) + "\n")
+    (tmp_path / ".env").write_text("SECRET=hunter2\n")
+    monkeypatch.setenv("MIPITI_PROJECT_ROOT", str(tmp_path))
+    from mipiti_mcp import file_access
+    file_access.clear_cache()
+    return tmp_path
+
+
+def test_the_instructions_say_describe_dont_quote_and_cite_by_digest() -> None:
+    """Agents are told to answer in their own words, never pasting code, and
+    to cite only path, lines and digest; no example shows a cite with text."""
+    instructions = build_instructions("pro", "user")
+    assert "Answer in your own words, describing what the system does; never paste code" \
+        in instructions
+    assert "only as `{path, lines, digest}`" in instructions
+    for name in ("answer_behavioural_questions", "reconfirm_behavioural_answer"):
+        doc = _descriptions()[name]
+        assert '"text": "def' not in doc and '"text": "if' not in doc
+        assert "never paste code" in doc and "``{path, lines, digest}`` only" in doc
+
+
+def test_the_digest_is_the_one_mipiti_verify_computes() -> None:
+    from mipiti_mcp.file_access import digest_lines
+    assert digest_lines(CITED) == CITED_DIGEST
+
+
 @pytest.mark.asyncio
 @respx.mock
-async def test_an_answer_carries_the_code_it_cites(mock_env: None) -> None:
+async def test_a_cite_is_hashed_here_and_only_its_digest_sent(mock_env: None, project) -> None:
     route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
-    cites = [{"path": "src/auth.py", "lines": "40-44"}]
     await server.answer_behavioural_questions(
         server_version="x", model_id="tm-1",
         answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
-                             "cites": cites}]))
-    assert _body(route)["answers"][0]["cites"] == cites
-    with pytest.raises(ToolError):
-        await server.answer_behavioural_questions(
-            server_version="x", model_id="tm-1",
-            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
-                                 "cites": [{"path": "src/auth.py"}]}]))
+                             "cites": [{"path": "src/auth.py", "lines": "3-5"}]}]))
+    sent = _body(route)["answers"][0]["cites"]
+    assert sent == [{"path": "src/auth.py", "lines": "3-5", "digest": CITED_DIGEST}]
+    assert "raise Denied" not in route.calls.last.request.content.decode()
+    # A digest given (from `mipiti-verify cite`) is sent as it is.
+    given = [{"path": "src/other.py", "lines": "7", "digest": "ab" * 32}]
+    await server.answer_behavioural_questions(
+        server_version="x", model_id="tm-1",
+        answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                             "cites": given}]))
+    assert _body(route)["answers"][0]["cites"] == given
 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None) -> None:
+@pytest.mark.parametrize("bad,why", [
+    ({"path": "src/auth.py", "lines": "3", "text": "def check(op):"}, "never carries the code"),
+    ({"path": "src/auth.py", "lines": "3", "digest": "ab" * 32, "text": "x"},
+     "never carries the code"),
+    ({"path": "src/auth.py"}, "each cite is"),
+    ({"path": "src/auth.py", "lines": "3", "digest": "not-hex"}, "64 hex"),
+    ({"path": ".env", "lines": "1"}, "secret-file list"),
+    ({"path": "src/gone.py", "lines": "1"}, "no such file"),
+    ({"path": "../outside.py", "lines": "1"}, "project-root rule"),
+])
+async def test_a_cite_that_cannot_be_sent_is_refused_before_anything_is(
+        mock_env: None, project, bad, why) -> None:
+    route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
+    with pytest.raises(ToolError, match=why) as caught:
+        await server.answer_behavioural_questions(
+            server_version="x", model_id="tm-1",
+            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                 "cites": [bad]}]))
+    assert "hunter2" not in str(caught.value)
+    assert route.call_count == 0
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_hosted_server_reads_no_files_and_asks_for_the_digest(
+        mock_env: None, project) -> None:
+    route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
+    token = server._request_client.set(MipitiClient())
+    try:
+        with pytest.raises(ToolError, match="mipiti-verify cite src/auth.py:3-5"):
+            await server.answer_behavioural_questions(
+                server_version="x", model_id="tm-1",
+                answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                     "cites": [{"path": "src/auth.py", "lines": "3-5"}]}]))
+        assert route.call_count == 0
+        given = [{"path": "src/auth.py", "lines": "3-5", "digest": CITED_DIGEST}]
+        await server.answer_behavioural_questions(
+            server_version="x", model_id="tm-1",
+            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                 "cites": given}]))
+        assert _body(route)["answers"][0]["cites"] == given
+    finally:
+        server._request_client.reset(token)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None, project) -> None:
     spans = {"spans": [], "unconfirmed": [{"question_id": "q1", "spans": []}]}
     respx.get(BASE + "/cited-spans").mock(return_value=httpx.Response(200, json=spans))
     assert await server.get_unconfirmed_answers(server_version="x", model_id="tm-1") == spans
@@ -2223,10 +2309,13 @@ async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None) -> N
         return_value=httpx.Response(200, json={"question_id": "q1"}))
     await server.reconfirm_behavioural_answer(
         server_version="x", model_id="tm-1", question_id="q1",
-        cites='[{"path": "src/auth.py", "lines": "41-45"}]', note="moved down a line")
+        cites='[{"path": "src/auth.py", "lines": "3-5"}]', note="moved down a line")
     assert _body(route) == {"question_id": "q1",
-                            "cites": [{"path": "src/auth.py", "lines": "41-45"}],
+                            "cites": [{"path": "src/auth.py", "lines": "3-5",
+                                       "digest": CITED_DIGEST}],
                             "note": "moved down a line"}
-    with pytest.raises(ToolError):
-        await server.reconfirm_behavioural_answer(
-            server_version="x", model_id="tm-1", question_id="q1", cites="[]")
+    for bad in ("[]", '[{"path": "src/auth.py", "lines": "3", "text": "def check(op):"}]'):
+        with pytest.raises(ToolError):
+            await server.reconfirm_behavioural_answer(
+                server_version="x", model_id="tm-1", question_id="q1", cites=bad)
+    assert route.call_count == 1
