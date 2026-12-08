@@ -8586,12 +8586,15 @@ async def edit_behavioural_element(
     model_id: str,
     collection: str,
     element: str,
+    ctx: Context,
     evidence: str = "",
     model_version: int | None = None,
     dry_run: bool = False,
 ) -> dict:
     """Replace, or add, one element of a model's behavioural model. Mutating;
-    creates a model version (none when the edit changes nothing).
+    creates a model version (none when the edit changes nothing). The edit
+    runs as a job this call waits on, so one over a large model that takes
+    minutes is answered when it lands, never reported failed.
 
     The element is kept as a person wrote it, so a later extraction keeps it.
     It changes the model's ``ir_hash``, which voids a confirmation: confirm
@@ -8644,13 +8647,41 @@ async def edit_behavioural_element(
     if dry_run:
         extra["dry_run"] = True
     try:
-        result = await _get_client().edit_behavioural_element(
-            model_id, collection.strip(), parsed, **extra)
+        client = _get_client()
+        result = None
+        if not dry_run:
+            # A write runs as a job polled to its end: one over a large model
+            # can outlast a request, which would read as failed though it
+            # landed. A server with no job route edits in one request.
+            started = await client.start_edit_behavioural_element(
+                model_id, collection.strip(), parsed, **extra)
+            if started is not None:
+                result = _job_refusal(await _await_backend_job(
+                    client, started["job_id"], ctx, heartbeat=True))
+        if result is None:
+            result = await client.edit_behavioural_element(
+                model_id, collection.strip(), parsed, **extra)
         if dry_run or (isinstance(result, dict) and result.get("http_status") == 409):
             return _dump(result) if not isinstance(result, dict) else result
         return _element_write(result, collection.strip(), str(parsed["id"]))
+    except ToolError:
+        raise
     except Exception as exc:
         raise _api_error(exc) from exc
+
+
+def _job_refusal(result: dict) -> dict:
+    """An element edit job's result as the one-request edit answers it: a
+    refused edit's ``{refused, http_status, detail}`` becomes the data a 409
+    ``element_changed`` comes back as, and any other refusal (a 403 with its
+    ``escalation_id``, a 422) is raised as that status and detail are."""
+    if not (isinstance(result, dict) and result.get("refused")):
+        return result
+    status = int(result.get("http_status") or 0)
+    detail = result.get("detail")
+    if status == 409 and isinstance(detail, dict) and detail.get("code") == "element_changed":
+        return {"changed": False, "http_status": 409, **detail}
+    raise ToolError(f"API error ({status}): {detail}")
 
 
 def _element_write(result: dict, collection: str, element_id: str) -> dict:

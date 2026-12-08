@@ -3612,6 +3612,29 @@ class MipitiClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def start_edit_behavioural_element(
+        self, model_id: str, collection: str, element: dict,
+        model_version: int | None = None,
+    ) -> dict | None:
+        """POST /api/models/{model_id}/behavioural-model/elements/edit-job.
+
+        Starts the element edit as a background job and returns ``{"job_id":
+        ...}`` to poll: an edit over a large model can outlast a request. The
+        job's result is what :meth:`edit_behavioural_element` gets, or, where
+        the edit is refused, ``{"refused": True, "http_status", "detail"}``.
+        None where the server offers no job route (one older than it), for
+        the caller to edit in one request instead.
+        """
+        body: dict[str, Any] = {"collection": collection, "element": element}
+        if model_version is not None:
+            body["model_version"] = int(model_version)
+        resp = await self._request_with_idempotency(
+            "POST", self._behavioural(model_id, "/elements/edit-job"), json=body)
+        if resp.status_code in (404, 405) and self._refusal(resp).get("code") is None:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     async def remove_behavioural_element(
         self, model_id: str, collection: str, element_id: str,
     ) -> dict:
