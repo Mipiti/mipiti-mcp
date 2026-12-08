@@ -2214,6 +2214,19 @@ def project(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_the_instructions_say_describe_dont_quote_and_cite_by_digest() -> None:
+    """Agents are told to answer in their own words, never pasting code, and
+    to cite only path, lines and digest; no example shows a cite with text."""
+    instructions = build_instructions("pro", "user")
+    assert "Answer in your own words, describing what the system does; never paste code" \
+        in instructions
+    assert "only as `{path, lines, digest}`" in instructions
+    for name in ("answer_behavioural_questions", "reconfirm_behavioural_answer"):
+        doc = _descriptions()[name]
+        assert '"text": "def' not in doc and '"text": "if' not in doc
+        assert "never paste code" in doc and "``{path, lines, digest}`` only" in doc
+
+
 def test_the_digest_is_the_one_mipiti_verify_computes() -> None:
     from mipiti_mcp.file_access import digest_lines
     assert digest_lines(CITED) == CITED_DIGEST
