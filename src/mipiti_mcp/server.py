@@ -8451,15 +8451,17 @@ _ANSWER_DISPOSITIONS = ("fact", "not_needed", "not_behaviour", "unknown", "as_st
 
 
 def _check_cites(cites) -> None:
-    """The code an answer cites: a list of ``{"path", "lines", "text"?}``,
-    the server checking each path and range."""
+    """The code an answer cites: a list of ``{"path", "lines", "text"}``,
+    ``text`` the cited lines as read (required: Mipiti keeps only its digest,
+    which CI compares), the server checking each path, range and text."""
     if cites is None:
         return
     if not (isinstance(cites, list) and all(
             isinstance(c, dict) and str(c.get("path", "")).strip()
-            and str(c.get("lines", "")).strip() for c in cites)):
-        raise ToolError('cites is a list of {"path", "lines": "N" or "N-M", "text"?}: '
-                        "the code the answer was read from.")
+            and str(c.get("lines", "")).strip() and isinstance(c.get("text"), str)
+            for c in cites)):
+        raise ToolError('cites is a list of {"path", "lines": "N" or "N-M", "text"}: '
+                        "the code the answer was read from, text the lines as read.")
 
 
 @mcp.tool()
@@ -8501,12 +8503,13 @@ async def reconfirm_behavioural_answer(
     Args:
         model_id: ID of the threat model.
         question_id: The question whose answer is re-confirmed.
-        cites: JSON array of ``{"path", "lines": "N" or "N-M", "text"?}``,
-            the lines re-read.
+        cites: JSON array of ``{"path", "lines": "N" or "N-M", "text"}``,
+            the lines re-read, ``text`` those lines as they stand.
         note: Why it still holds (shown with the record).
     """
     parsed = _json_value(cites, "cites", list,
-                         '[{"path": "src/auth.py", "lines": "40-44"}]')
+                         '[{"path": "src/auth.py", "lines": "40-41", '
+                         '"text": "if not ok:\\n    raise Denied()"}]')
     if not parsed:
         raise ToolError("cite the lines re-read: at least one span.")
     _check_cites(parsed)
@@ -8568,7 +8571,7 @@ async def answer_behavioural_questions(
         model_id: ID of the threat model.
         answers: JSON array of ``{"question_id", "text"?, "disposition"?,
             "structured"?, "contradicts"?, "replaces"?, "beyond_structure"?,
-            "premise"?, "cites"?}`` (``cites``: code read, ``[{"path", "lines"}]``),
+            "premise"?, "cites"?}`` (``cites``: code read, ``[{"path", "lines", "text"}]``),
             e.g. '[{"question_id": "q1", "text": "Only the owner deletes.",
             "beyond_structure": true}, {"question_id": "q3",
             "structured": {"classes": ["org_admin"]}}]'. ``beyond_structure``

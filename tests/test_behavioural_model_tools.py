@@ -2200,17 +2200,21 @@ async def test_element_edit_tool_returns_dry_run_and_conflict_unreshaped(
 @respx.mock
 async def test_an_answer_carries_the_code_it_cites(mock_env: None) -> None:
     route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
-    cites = [{"path": "src/auth.py", "lines": "40-44"}]
+    cites = [{"path": "src/auth.py", "lines": "40-41", "text": "if not ok:\n    raise Denied()"}]
     await server.answer_behavioural_questions(
         server_version="x", model_id="tm-1",
         answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
                              "cites": cites}]))
     assert _body(route)["answers"][0]["cites"] == cites
-    with pytest.raises(ToolError):
-        await server.answer_behavioural_questions(
-            server_version="x", model_id="tm-1",
-            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
-                                 "cites": [{"path": "src/auth.py"}]}]))
+    # A cite with no range, or without the lines' text, is refused before
+    # anything is sent.
+    for bad in ({"path": "src/auth.py", "text": "x"}, {"path": "src/auth.py", "lines": "40"}):
+        with pytest.raises(ToolError):
+            await server.answer_behavioural_questions(
+                server_version="x", model_id="tm-1",
+                answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                     "cites": [bad]}]))
+    assert route.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -2223,10 +2227,14 @@ async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None) -> N
         return_value=httpx.Response(200, json={"question_id": "q1"}))
     await server.reconfirm_behavioural_answer(
         server_version="x", model_id="tm-1", question_id="q1",
-        cites='[{"path": "src/auth.py", "lines": "41-45"}]', note="moved down a line")
+        cites='[{"path": "src/auth.py", "lines": "41", "text": "raise Denied()"}]',
+        note="moved down a line")
     assert _body(route) == {"question_id": "q1",
-                            "cites": [{"path": "src/auth.py", "lines": "41-45"}],
+                            "cites": [{"path": "src/auth.py", "lines": "41",
+                                       "text": "raise Denied()"}],
                             "note": "moved down a line"}
-    with pytest.raises(ToolError):
-        await server.reconfirm_behavioural_answer(
-            server_version="x", model_id="tm-1", question_id="q1", cites="[]")
+    for bad in ("[]", '[{"path": "src/auth.py", "lines": "41"}]'):
+        with pytest.raises(ToolError):
+            await server.reconfirm_behavioural_answer(
+                server_version="x", model_id="tm-1", question_id="q1", cites=bad)
+    assert route.call_count == 1
