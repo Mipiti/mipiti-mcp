@@ -239,9 +239,12 @@ async def test_an_element_write_answers_what_it_did_not_the_whole_model(mock_env
                     "actions": [{"id": "a" * 20} for _ in range(500)]},
              "questions": [{"question_id": "q1", "element_ref": "ch1", "closure": "held"},
                            {"question_id": "q2", "element_ref": "ch2", "closure": "traced"}]}
+    # A server with no job route: the edit is made in one request.
+    respx.post(BASE + "/elements/edit-job").mock(
+        return_value=httpx.Response(404, json={"detail": "Not Found"}))
     for verb, tail, tool, arg in (
             ("put", "/elements", server.edit_behavioural_element,
-             {"element": json.dumps({"id": "ch1"})}),
+             {"element": json.dumps({"id": "ch1"}), "ctx": _ctx()}),
             ("post", "/elements/remove", server.remove_behavioural_element, {"element_id": "ch1"}),
             ("post", "/elements/release", server.release_behavioural_element,
              {"element_id": "ch1"})):
@@ -567,6 +570,12 @@ def _client(**methods: object) -> AsyncMock:
     return client
 
 
+def _ctx() -> AsyncMock:
+    ctx = AsyncMock()
+    ctx.report_progress = AsyncMock()
+    return ctx
+
+
 @pytest.mark.asyncio
 async def test_extract_tool_forwards_the_pin_and_returns_the_answer() -> None:
     client = _client(extract_behavioural_model={"confirmed": False, "estimate": {}})
@@ -889,21 +898,96 @@ async def test_extract_now_with_no_answers_is_allowed() -> None:
 
 @pytest.mark.asyncio
 async def test_element_edit_needs_an_object_with_an_id() -> None:
-    client = _client(edit_behavioural_element={"changed": True})
+    client = _client(edit_behavioural_element={"changed": True},
+                     start_edit_behavioural_element=None)
     with patch("mipiti_mcp.server._get_client", return_value=client):
         with pytest.raises(ToolError, match="id"):
             await server.edit_behavioural_element(
                 server_version="0", model_id="tm-1", collection="actions",
-                element='{"name": "x"}')
+                element='{"name": "x"}', ctx=_ctx())
         with pytest.raises(ToolError, match="object"):
             await server.edit_behavioural_element(
                 server_version="0", model_id="tm-1", collection="actions",
-                element="[1]")
+                element="[1]", ctx=_ctx())
         await server.edit_behavioural_element(
             server_version="0", model_id="tm-1", collection="actions",
-            element='{"id": "a1"}')
+            element='{"id": "a1"}', ctx=_ctx())
     client.edit_behavioural_element.assert_awaited_once_with(
         "tm-1", "actions", {"id": "a1"})
+
+
+@pytest.mark.asyncio
+async def test_an_element_edit_runs_as_a_job_polled_to_its_end() -> None:
+    """An edit over a large model can outlast a request: it is started as a
+    job and polled, and what the job answers is what the tool answers."""
+    whole = {"model_id": "tm-1", "model_version": 9, "changed": True, "ir_hash": "h9",
+             "ir": {"actions": [{"id": "a1"}]}, "questions": []}
+    client = _client(start_edit_behavioural_element={"job_id": "j1"})
+    client.get_operation = AsyncMock(side_effect=[
+        {"status": "running"}, {"status": "completed", "result": whole}])
+    with patch("mipiti_mcp.server._get_client", return_value=client), \
+            patch("mipiti_mcp.server.asyncio.sleep", AsyncMock()):
+        out = await server.edit_behavioural_element(
+            server_version="0", model_id="tm-1", collection="actions",
+            element='{"id": "a1"}', ctx=_ctx(), model_version=8)
+    client.start_edit_behavioural_element.assert_awaited_once_with(
+        "tm-1", "actions", {"id": "a1"}, model_version=8)
+    client.edit_behavioural_element.assert_not_awaited()
+    assert out["model_version"] == 9 and out["element"] == {"id": "a1"}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_job_edit_reads_as_the_one_request_refusal() -> None:
+    """A changed element comes back as data, as the one-request edit's 409
+    does; any other refusal (a program's judgment parked) is raised with its
+    status and detail, the escalation named."""
+    changed = {"refused": True, "http_status": 409,
+               "detail": {"code": "element_changed", "model_version": 10}}
+    parked = {"refused": True, "http_status": 403,
+              "detail": {"code": "escalated", "escalation_id": "esc-1"}}
+    for result, expect in ((changed, None), (parked, "esc-1")):
+        client = _client(start_edit_behavioural_element={"job_id": "j1"})
+        client.get_operation = AsyncMock(return_value={"status": "completed",
+                                                       "result": result})
+        with patch("mipiti_mcp.server._get_client", return_value=client):
+            if expect is None:
+                out = await server.edit_behavioural_element(
+                    server_version="0", model_id="tm-1", collection="actions",
+                    element='{"id": "a1"}', ctx=_ctx())
+                assert out == {"changed": False, "http_status": 409,
+                               "code": "element_changed", "model_version": 10}
+            else:
+                with pytest.raises(ToolError, match="403.*esc-1"):
+                    await server.edit_behavioural_element(
+                        server_version="0", model_id="tm-1", collection="actions",
+                        element='{"id": "a1"}', ctx=_ctx())
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_is_one_request_and_no_job() -> None:
+    client = _client(edit_behavioural_element={"dry_run": True, "changed": True},
+                     start_edit_behavioural_element={"job_id": "j1"})
+    with patch("mipiti_mcp.server._get_client", return_value=client):
+        out = await server.edit_behavioural_element(
+            server_version="0", model_id="tm-1", collection="actions",
+            element='{"id": "a1"}', ctx=_ctx(), dry_run=True)
+    client.start_edit_behavioural_element.assert_not_awaited()
+    assert out["dry_run"] is True
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_client_starts_the_edit_job_and_reads_an_old_server_as_none(
+        mock_env: None) -> None:
+    client = MipitiClient()
+    route = respx.post(BASE + "/elements/edit-job").mock(
+        return_value=httpx.Response(200, json={"job_id": "j1"}))
+    assert await client.start_edit_behavioural_element(
+        "tm-1", "actions", {"id": "a1"}, model_version=3) == {"job_id": "j1"}
+    assert _body(route) == {"collection": "actions", "element": {"id": "a1"},
+                            "model_version": 3}
+    route.mock(return_value=httpx.Response(404, json={"detail": "Not Found"}))
+    assert await client.start_edit_behavioural_element("tm-1", "actions", {"id": "a1"}) is None
 
 
 @pytest.mark.asyncio
@@ -2092,13 +2176,57 @@ async def test_element_edit_tool_returns_dry_run_and_conflict_unreshaped(
     route = respx.put(BASE + "/elements").mock(return_value=httpx.Response(200, json=dry))
     out = await server.edit_behavioural_element(
         server_version="x", model_id="tm-1", collection="actions",
-        element='{"id": "a1"}', model_version=7, dry_run=True)
+        element='{"id": "a1"}', ctx=_ctx(), model_version=7, dry_run=True)
     assert out == dry
     assert _body(route)["model_version"] == 7 and _body(route)["dry_run"] is True
     detail = {"code": "element_changed", "element": {"id": "a1"}, "model_version": 9}
+    # A server with no job route answers the edit in one request.
+    respx.post(BASE + "/elements/edit-job").mock(
+        return_value=httpx.Response(405, json={"detail": "Method Not Allowed"}))
     respx.put(BASE + "/elements").mock(
         return_value=httpx.Response(409, json={"detail": detail}))
     out = await server.edit_behavioural_element(
         server_version="x", model_id="tm-1", collection="actions",
-        element='{"id": "a1"}', model_version=7)
+        element='{"id": "a1"}', ctx=_ctx(), model_version=7)
     assert out == {"changed": False, "http_status": 409, **detail}
+
+
+# ------------------------------------------------------------------
+# The code an answer cites
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_an_answer_carries_the_code_it_cites(mock_env: None) -> None:
+    route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
+    cites = [{"path": "src/auth.py", "lines": "40-44"}]
+    await server.answer_behavioural_questions(
+        server_version="x", model_id="tm-1",
+        answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                             "cites": cites}]))
+    assert _body(route)["answers"][0]["cites"] == cites
+    with pytest.raises(ToolError):
+        await server.answer_behavioural_questions(
+            server_version="x", model_id="tm-1",
+            answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
+                                 "cites": [{"path": "src/auth.py"}]}]))
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_unconfirmed_answers_are_read_and_reconfirmed(mock_env: None) -> None:
+    spans = {"spans": [], "unconfirmed": [{"question_id": "q1", "spans": []}]}
+    respx.get(BASE + "/cited-spans").mock(return_value=httpx.Response(200, json=spans))
+    assert await server.get_unconfirmed_answers(server_version="x", model_id="tm-1") == spans
+    route = respx.post(BASE + "/cited-spans/reconfirm").mock(
+        return_value=httpx.Response(200, json={"question_id": "q1"}))
+    await server.reconfirm_behavioural_answer(
+        server_version="x", model_id="tm-1", question_id="q1",
+        cites='[{"path": "src/auth.py", "lines": "41-45"}]', note="moved down a line")
+    assert _body(route) == {"question_id": "q1",
+                            "cites": [{"path": "src/auth.py", "lines": "41-45"}],
+                            "note": "moved down a line"}
+    with pytest.raises(ToolError):
+        await server.reconfirm_behavioural_answer(
+            server_version="x", model_id="tm-1", question_id="q1", cites="[]")
