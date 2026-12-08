@@ -9,6 +9,17 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.120.0] - 2026-12-08
+
+### Added
+
+- `cites` on behavioural answers: the code an answer was read from, re-checked by CI on every run. (#427)
+- `get_unconfirmed_answers` and `reconfirm_behavioural_answer`: read the answers whose cited code changed, and re-confirm one from the code as it is now. (#427)
+
+### Changed
+
+- `edit_behavioural_element` runs the edit as a job and waits on it, reporting progress, so a long edit over a large model is answered when it lands rather than timing out; against a server without the job route it edits in one request as before. (#427)
+
 ## [0.119.1] - 2026-12-03
 
 ### Changed
