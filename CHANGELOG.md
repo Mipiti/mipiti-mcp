@@ -9,6 +9,16 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.121.0] - 2026-12-08
+
+### Changed
+
+- **`cites` no longer carries code:** on `answer_behavioural_questions` and `reconfirm_behavioural_answer`, `cites` takes `{path, lines, digest?}`. Without a digest, the tool computes it from the lines on your machine, under `MIPITI_PROJECT_ROOT` or the working directory. (#429)
+- **`text` is refused:** a cite carrying `text` is refused before the call is made. This removes the optional `text` that 0.120.0 accepted. (#429)
+- **Secret and untracked files are never hashed:** a cite of a secret-bearing file, or of a file the checkout's VCS reports ignored or untracked, is refused with the rule that refused it. (#429)
+- **Hosted server needs the digest:** it reads no files, so a cite there carries the digest `mipiti-verify cite` prints. (#429)
+- **Instructions:** agents are told to describe behaviour in their own words, never paste code, and cite code only by `{path, lines, digest}`. (#429)
+
 ## [0.120.0] - 2026-12-08
 
 ### Added
