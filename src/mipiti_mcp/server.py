@@ -8232,8 +8232,11 @@ def _resolve_cites(cites) -> list | None:
         if _hosted():
             raise ToolError(
                 f"cite {path}:{lines} with its digest: the hosted server cannot read your "
-                "files, and Mipiti never takes the code. Run `mipiti-verify cite "
-                f"{path}:{lines}` in the repository and pass the digest it prints.")
+                "files, and Mipiti never takes the code. Run `uvx mipiti-verify cite "
+                f"{path}:{lines}` in the repository (no install needed; it refuses a file "
+                "the verifier never reads, such as a key or an environment file) and pass "
+                "the digest it prints: the SHA-256 of the cited lines, each with its "
+                "trailing whitespace stripped, joined by a newline.")
         try:
             out.append(cite(_project_root(), f"{path}:{lines}"))
         except CiteRefused as exc:
