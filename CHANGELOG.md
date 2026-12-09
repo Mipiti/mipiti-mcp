@@ -9,6 +9,13 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.122.1] - 2026-12-09
+
+### Fixed
+
+- A write over a large model that outlasts a request no longer reads as failed: where the API runs it as a job, the tool waits for it, reporting progress, and returns its answer. (#433)
+- A request that times out now says which request it was and, for a write, that it may still land and to read the model before sending it again. (#433)
+
 ## [0.122.0] - 2026-12-09
 
 ### Added
