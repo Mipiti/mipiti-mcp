@@ -9,6 +9,13 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.122.0] - 2026-12-09
+
+### Added
+
+- The server's instructions are short enough for every client to show whole; the guide to the tools is read from `get_review_playbook`, one section at a time. (#431)
+- `get_review_playbook` can be called without a model: it lists the workspace's models, says how to find the model of the system you are changing, and asks you to confirm the workspace before a system's first model. (#431)
+
 ## [0.121.0] - 2026-12-08
 
 ### Changed
