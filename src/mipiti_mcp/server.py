@@ -181,14 +181,31 @@ def set_request_client(client: MipitiClient) -> None:
 def _get_client() -> MipitiClient:
     rc = _request_client.get(None)
     if rc is not None:
-        return rc
+        return _with_job_waiter(rc)
     global _default_client
     if _default_client is None:
         try:
             _default_client = MipitiClient()
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
-    return _default_client
+    return _with_job_waiter(_default_client)
+
+
+def _with_job_waiter(client: MipitiClient) -> MipitiClient:
+    """``client`` with the waiter it polls a write's job with when the API
+    answers the write as one (``MipitiClient._settle_job``): the tool call's
+    own progress, a heartbeat while the job runs, so a client's idle timer
+    never reads a long write as hung. Outside a tool call, the client's own."""
+    if client.job_waiter is None:
+        async def wait(job_id: str):
+            try:
+                from fastmcp.server.dependencies import get_context
+                ctx = get_context()
+            except Exception:
+                return await client._poll_job(job_id)
+            return await _await_backend_job(client, job_id, ctx, heartbeat=True)
+        client.job_waiter = wait
+    return client
 
 
 # ------------------------------------------------------------------
@@ -601,7 +618,27 @@ def _api_error(exc: Exception) -> ToolError:
             )
 
         return ToolError(f"API error ({exc.response.status_code}): {detail}")
-    return ToolError(str(exc))
+    if isinstance(exc, httpx.TimeoutException):
+        return ToolError(_timeout_message(exc))
+    return ToolError(str(exc) or type(exc).__name__)
+
+
+def _timeout_message(exc: Exception) -> str:
+    """What a request that timed out means: which request, and, for a write,
+    that it may still land, so the agent reads before it sends it again."""
+    import httpx
+    try:
+        request = exc.request
+    except (AttributeError, RuntimeError):
+        request = None
+    method = request.method if request is not None else ""
+    path = request.url.path if request is not None else ""
+    named = f"{method} {path}".strip() or "The request"
+    kind = "connecting" if isinstance(exc, httpx.ConnectTimeout) else "waiting for the answer"
+    if method in ("POST", "PUT", "PATCH", "DELETE") and not isinstance(exc, httpx.ConnectTimeout):
+        return (f"{named} timed out {kind}. It may still land: the API goes on with a write "
+                "it received. Read the model to see whether it saved before sending it again.")
+    return f"{named} timed out {kind}. Nothing was written by this request; send it again."
 
 
 def _controls_build_fields(result: Any) -> dict:

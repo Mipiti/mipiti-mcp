@@ -30,6 +30,28 @@ _TRANSIENT_EXCEPTIONS = (
     httpx.PoolTimeout,
 )
 
+# A write may be answered as a job. Every write asks for it (``Prefer:
+# respond-async``); a route that can outlast a request answers 202 with
+# ``Preference-Applied: respond-async`` and ``{"job_id"}``, and the client
+# polls the job to its end and hands the method the job's answer as the route
+# would have sent it. A route, or an API, that does not run the write as a job
+# answers it in the request, as before.
+PREFER_HEADER = "Prefer"
+RESPOND_ASYNC = "respond-async"
+APPLIED_HEADER = "Preference-Applied"
+#: How long the client's own waiter polls a write's job before it stops
+#: waiting (the job goes on). The hosted and stdio servers install a waiter of
+#: their own that reports progress (``job_waiter``).
+JOB_WAIT_SECONDS = 600.0
+
+JobWaiter = Callable[[str], Awaitable[Any]]
+"""``job_id -> result``: polls a write's job to its end and returns its
+result; raises where the job failed or the wait ended first."""
+
+
+class JobNotFinished(RuntimeError):
+    """A write's job outlasted the wait: it goes on, and may still land."""
+
 from .types import (
     ChatResponse,
     ComplianceFramework,
@@ -170,6 +192,23 @@ def _seg(value: Any) -> str:
     return quote(text, safe="")
 
 
+def _answered_as_job(resp: httpx.Response) -> bool:
+    """Whether the API answered a write as a job: 202 with
+    ``Preference-Applied: respond-async``, or the same said in the body
+    (``"preference_applied": "respond-async"``), which a replay of the answer
+    to a repeated request carries though it carries no other header. A 202
+    saying neither is a route's own answer, read as it always was."""
+    if resp.status_code != 202:
+        return False
+    if RESPOND_ASYNC in resp.headers.get(APPLIED_HEADER, "").lower():
+        return True
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("preference_applied") == RESPOND_ASYNC
+
+
 def forget_runs() -> None:
     """Drop every held run (tests)."""
     _RUNS.clear()
@@ -205,6 +244,9 @@ class MipitiClient:
                 "or pass api_key to MipitiClient."
             )
         self._client: httpx.AsyncClient | None = None
+        #: Polls a write the API answered as a job (``_settle_job``); the
+        #: client's own (``_poll_job``) where the server installs none.
+        self.job_waiter: JobWaiter | None = None
         #: Names the credential's held runs without keeping the credential.
         credential = json.dumps(sorted((auth_headers or {"X-API-Key": self.api_key}).items()))
         self._credential = hashlib.sha256(credential.encode("utf-8")).hexdigest()
@@ -308,13 +350,18 @@ class MipitiClient:
         within this call reuse the same key so the server-side idempotency
         cache safely deduplicates them. Retries fire on connect errors, read
         errors, write errors, pool timeouts, and 502/503/504 status codes,
-        with backoff intervals 0.5s / 1s / 2s.
+        with backoff intervals 0.5s / 1s / 2s. A read timeout is never
+        retried: the write may still land.
+
+        Every write asks to be answered as a job (``Prefer: respond-async``);
+        one the API answers so is polled to its end (``_settle_job``) and the
+        response returned is the job's answer as the route would have sent it.
 
         The `json` keyword matches httpx's own API so this helper feels like
         the thin wrapper that it is.
         """
         idem_key = str(uuid.uuid4())
-        headers = {"Idempotency-Key": idem_key}
+        headers = {"Idempotency-Key": idem_key, PREFER_HEADER: RESPOND_ASYNC}
         cited = _evidence.get()
         if cited:
             if json is None:
@@ -346,11 +393,48 @@ class MipitiClient:
             if resp.status_code in _TRANSIENT_STATUS_CODES and attempt < len(_RETRY_BACKOFFS):
                 await asyncio.sleep(_RETRY_BACKOFFS[attempt])
                 continue
+            if _answered_as_job(resp):
+                return await self._settle_job(resp)
             return resp
         # Unreachable: either we returned, raised, or exhausted retries above
         if last_exc is not None:
             raise last_exc
         raise RuntimeError("Idempotent request retry exhausted without resolution")
+
+    async def _settle_job(self, accepted: httpx.Response) -> httpx.Response:
+        """The answer of the write ``accepted`` started as a job, as the route
+        would have sent it in the request: the job's result with status 200,
+        or, where the write was refused, the refusal's status and detail
+        (``{"refused": true, "http_status", "detail"}``), so each method reads
+        it as it reads the route's own answer. Raises where the job failed or
+        the wait ended first (``JobNotFinished``)."""
+        job_id = str((accepted.json() or {}).get("job_id") or "")
+        if not job_id:
+            raise RuntimeError(f"{accepted.request.method} {accepted.request.url.path} "
+                               "was answered as a job with no job_id")
+        result = await (self.job_waiter or self._poll_job)(job_id)
+        if isinstance(result, dict) and result.get("refused") is True:
+            return httpx.Response(int(result.get("http_status") or 500),
+                                  json={"detail": result.get("detail")},
+                                  request=accepted.request)
+        return httpx.Response(200, json=result, request=accepted.request)
+
+    async def _poll_job(self, job_id: str) -> Any:
+        """The client's own waiter: polls ``job_id`` to its end, its result;
+        raises where it failed, ``JobNotFinished`` past ``JOB_WAIT_SECONDS``."""
+        deadline = time.monotonic() + JOB_WAIT_SECONDS
+        while True:
+            data = await self.get_operation(job_id)
+            status = data.get("status")
+            if status == "completed":
+                return data.get("result", {})
+            if status == "failed":
+                raise RuntimeError(data.get("error") or f"job {job_id} failed")
+            if time.monotonic() > deadline:
+                raise JobNotFinished(
+                    f"job {job_id} was still running after {JOB_WAIT_SECONDS:.0f}s; it goes "
+                    "on and may still land. Read the model before sending the write again.")
+            await asyncio.sleep(float(data.get("poll_after_seconds", 3)))
 
     async def _post(self, path: str, body: dict | None = None, **kwargs: Any) -> Any:
         params = kwargs.pop("params", None)
