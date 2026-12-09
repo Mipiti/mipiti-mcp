@@ -8,7 +8,7 @@ import respx
 from fastmcp.exceptions import ToolError
 
 from mipiti_mcp.client import MipitiClient
-from mipiti_mcp.server import build_instructions, recompute_verdicts
+from mipiti_mcp.server import recompute_verdicts
 
 
 _RESULT = {
@@ -151,23 +151,3 @@ async def test_client_gets_quote_path(mock_env: None) -> None:
     assert data["total_enqueueable"] == 20
     await client.close()
 
-
-# ------------------------------------------------------------------
-# Instructions catalog presence
-# ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "tier,role",
-    [
-        ("pro", "user"),
-        ("organization", "user"),
-        ("enterprise", "user"),
-        ("developer", "user"),
-    ],
-)
-def test_recompute_verdicts_listed_in_instructions(tier: str, role: str) -> None:
-    """The tools are discoverable in the instructions catalog across tiers."""
-    text = build_instructions(tier, role)
-    assert "recompute_verdicts" in text
-    assert "quote" in text

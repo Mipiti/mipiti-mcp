@@ -3236,6 +3236,15 @@ class MipitiClient:
 
     # --- The review playbook and review runs --------------------------------
 
+    async def get_generic_review_playbook(self, section: str = "") -> dict:
+        """GET /api/review-playbook[?section=]. Read-only: the playbook
+        before any model (the procedure, the steps that find the model of the
+        system being changed, the workspace's models, the caller's authority
+        and the index of the guide), or with ``section`` that section of the
+        guide."""
+        params = {"section": section} if section else None
+        return await self._get("/api/review-playbook", params=params)
+
     async def get_review_playbook(self, model_id: str) -> dict:
         """GET /api/models/{model_id}/review-playbook. Read-only: the
         procedure, the open items, the caller's authority, the paid acts and

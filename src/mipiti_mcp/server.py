@@ -60,370 +60,45 @@ _INSTRUCTIONS_UPDATE_MESSAGE = (
     "extra session in between."
 )
 
-_INSTRUCTIONS_BASE = """\
-Mipiti generates threat models from feature descriptions and tracks security controls with machine-verifiable assertions.
+
+#: The server's instructions: only what an agent needs before its first
+#: call. A client shows instructions only up to a size of its own, so they
+#: stay under :data:`INSTRUCTIONS_MAX_CHARS`; the guide to every tool's flow
+#: is the platform's, served by ``get_review_playbook``.
+_INSTRUCTIONS_CORE = """\
+Mipiti builds threat models of a system and tracks the security controls that answer them, each proven by machine-verifiable assertions.
 
 Every tool call must include `server_version` set to `""" + _VERSION_MARKER + """`. If the server responds with an `instructions_updated` field, relay the message to the user, in a way appropriate to your environment, then continue with the current task.
 
-## When to use
+## Start every piece of work with `get_review_playbook`
 
-Before implementing changes, call `generate_threat_model` with a description of the change. It automatically discovers similar existing models — either returning matches to refine or proceeding with generation. Use the resulting controls to guide your implementation.
+- Without a `model_id`, before any model: it lists this workspace's models and how to find the model of the system you are working on. A change to a system a model covers (a feature, a fix, an integration) is described to that model with `refine_threat_model`; only a system no model covers is generated with `generate_threat_model`.
+- With a `model_id`: the procedure for that model's review queue, its open items, what you may decide under the workspace's delegation policy, and the paid acts. Follow it, and close the run it opens with `close_review_run`.
+- These instructions are short on purpose: the guide to every tool is in the playbook. Without a model it returns the guide's index (`guide`); `section="<name>"` returns one section whole. Read the section for a flow before using its tools.
 
-## Constructing `feature_description`
+## Rules that hold before you read anything else
 
-Output quality scales with input quality. A one-line "this is a backend that handles payments" produces a generic, shallow model; a multi-paragraph spec with concrete components, integrations, and trust boundaries produces a useful one. Two scenarios require different gathering strategies:
-
-**Scenario A — planned change (you're about to implement something).** The in-progress design discussion or PR description is usually enough. Pass it verbatim or lightly edited. Don't pad with unrelated repo context.
-
-**Scenario B — existing repo (operator said "threat-model this repo" or similar).** The conversation context alone is almost never enough. Before calling `generate_threat_model`, gather:
-
-1. **Purpose** — open `README.md` (and any `docs/` overview). One or two sentences on what the system does and who uses it.
-2. **Components / processes** — entry points, services, daemons, workers. Look at `Procfile`, `docker-compose.yml`, `fly.toml`, k8s manifests, the `scripts` block in `package.json`, `__main__.py` / top-level `main.py` / `cmd/` directories, the `[project.scripts]` table in `pyproject.toml`. List each component with a short purpose.
-3. **External integrations** — third-party APIs, databases, queues, auth providers, payment processors. Grep env-var references (`os.environ`, `process.env`), SDK imports (`stripe`, `boto3`, `@octokit`, etc.), and infrastructure definitions. Name each one and what it's used for.
-4. **Data flows / assets** — what data enters the system and where it goes. Skim HTTP route files, webhook handlers, message-queue consumers, schema/model files. Note PII, secrets, credentials, regulated data.
-5. **Trust boundaries** — where requests cross from less-trusted to more-trusted (network ingress, auth middleware, service-to-service calls, worker IPC). At minimum: "anonymous internet → authenticated API → internal services → datastore."
-6. **Deployment shape** — SaaS / on-prem / hybrid / library. Single-tenant vs. multi-tenant. Look at `Dockerfile`, `fly.toml`, `helm/`, `terraform/`, or absence thereof.
-
-Pass all of this as a multi-paragraph `feature_description`. The backend will detect similar existing models — if one matches, prefer `refine_threat_model` on it instead of `force=True`.
-
-## Threat modeling
-
-- `generate_threat_model` — creates a new model with trust boundaries, assets, attackers, and control objectives. Automatically detects similar existing models and routes accordingly. Progress reported automatically.
-- `refine_threat_model` — updates an existing model when you already have a model ID and want to change it. Progress reported automatically.
-- `generate_from_behavioural_model`: generates a model saved before its inventory (see Behavioural model) once `get_behavioural_model` reports `generation_ready`. Takes only the `model_id`. Progress reported automatically.
-- `add_asset` / `edit_asset` — targeted single-entity changes without full refinement. An entity that does not apply is recorded with a non-applicability assumption or `create_co_disposition`, never by editing the entity.
-- `add_attacker` / `edit_attacker` — same for attackers, plus `surface_extent`: `whole` when, from its position, the attacker's operations range over ANY entry of the interface it reaches (any endpoint, request, row, file, message or frame); `point` when they range over one named entry. Supplying it requires `change_reason` on either tool, and a person's call attests it, audited like a factor override. An attested `whole` makes the objectives that attacker anchors for-all obligations (see Controls and assertions). On `add_attacker` only `whole` is declarable — narrowing to one named entry is a statement about the objectives the attacker anchors, which a create does not have yet, so add the attacker and then narrow it with `edit_attacker`.
-- **Attestations are judgments.** Attesting a boundary's seal, an attacker's position (`attest_position`), its privileges (`attest_privileges`) or its surface extent is a person's decision; a program takes it only where the workspace delegates it (`seal_attested`, `position_attested`, `privileges_attested`, `extent_attested`). A program refused is not given a 403: its edit lands unattested, the attestation is parked for a person, and the answer carries `attestation: {status: "escalated", escalation_id}`. An attestation holds for the content it was taken over: a later change to a boundary's `passes`, `crosses`, `neighbors` or `sealed`, or to an attacker's boundaries or privileges, voids it. Only attested grounds (a trusted position, attested privileges `None`, an attested seal on every blocking boundary) let reachability remove an objective.
-- **Entity quality (authoring contract)**: an asset must name the *data or resource being protected* and the security property at stake (Confidentiality / Integrity / Availability / Usage), not a mechanism or control — name the key material, not "the KMS encryption". An attacker's `capability` names its position, what it holds and the *operations performable from there*, each on a named part of the system: "From [position], holding [credentials | no credential], the attacker can [concrete operations] …", never a technique or an outcome. Every claim must rest on the description, its answers or the entity's own answers. The check's verdict is read as `quality` on `get_entity`: `clean`; `advice` (a sharper wording, never a warning); `defect`, with `proposed` corrected words, `drops`, the claims they no longer make, and `adds`, the claims (and security properties) they newly make: applying them with `apply_entity_proposals`, naming the verdict's `input_hash` and the correction's `proposal_hash`, is accepting the correction, a judgment normally the owner's (a program's is parked for a person unless the workspace delegates `entity_correction_accepted` for every kind the correction carries: a narrowing drops a claim, a widening adds one), so relay the correction, its drops and its additions to the person, answer a doubted claim you can establish with `answer_entity_question` instead, and declare a property that does not apply not applicable, since a correction never removes one; `question`, one question for the owner; or `invalid`. Any flag (a question, a defect, an invalid verdict) may be answered with a fact through `answer_entity_question`, from the documentation or the code and naming where it is shown, never a guess: the check, shown the answer, decides again. Each answer queues the check of every entity it may bear on, paid by whoever answers (its response's `billing` and `message` say the balance and the most it costs), and each check is shown only the answers that bear on its entity: relay the cost to the person before answering many. A queued check runs once the round of answers settles: the entity carries `check: {queued: true, runs_after}` and reads `unchecked` meanwhile, its previous verdict shown as `quality.last_verdict` (judged before the latest answers, never current). Read it again after `runs_after`; never request a queued check again. Never weaken a true claim to clear a flag. The review queue's `entity_quality` row lists every entity with a correction, a question or advice. An entity whose `quality` reads `unchecked` with no `check` waiting is checked with `check_entity_quality`, naming it: it estimates first (RELAY THE ESTIMATE TO THE PERSON, and confirm only when they agree), never re-checks a current verdict, and is at Mipiti's cost where a platform change made the check necessary. `revalidate_entity_quality` asks every entity again whatever is stored, at your cost.
-- `get_entity(entity_type=…)` — read any single entity by type + id. One reader for every entity kind: `asset`, `attacker`, `component`, `trust_boundary`, or `assumption`.
-- `remove_entity` / `restore_entity` (each with `entity_type=…`): soft-delete or restore any entity by type + id (`asset`, `attacker`, `component`, `trust_boundary`, or `assumption`); removals are audit-preserving. Every entity write (add, edit, remove, restore) answers with the model's id, version and title and, under `entities`, the records it wrote; read the whole model with `get_threat_model`.
-- `reevaluate_threat_model_factors` — bulk LLM re-run of the factor decomposition (subscores + blast/recoverability/regulatory on assets; CVSS-Base + capability_prevalence on attackers) for every live entity in a model, or only those `entity_ids` names, or only those nobody rated (`unrated_only`: the entities a model reads as "not rated", one call each), or only those rated for another description (`stale_only`: an entity's `rating_stale`, the review queue's `rating_stale` row). A rating a person chose is never replaced: the answer is held pending beside it (`rating_pending`), the more severe in force, until `settle_entity_rating` settles them (a judgment, `rating_reconfirmed`). Use this to re-baseline an existing model after the feature description changes meaningfully, or to refresh stale ratings — without regenerating the whole model (which would destroy controls, assertions, components). The platform's factor judgment is a calibrated *starting point*; layer deployment-specific reality on top via `edit_asset` / `edit_attacker` with a `change_reason` documenting the override (e.g., "regulatory_scope=Legal — tenant is HIPAA-covered", "capability_prevalence=Commodity — endpoint is public-internet exposed"). The rating-revision audit trail distinguishes platform suggestions from operator overrides.
-- `revalidate_entity_quality` — re-run quality validation over an existing model's assets and attackers (a fast first-pass check on every entity, a deeper review only on the ones it flags). Use it to apply validation improvements to an already-generated model or clear stale quality warnings, without regenerating. Non-destructive (it flags rather than deletes) and creates no new version: it runs in the background, and the refreshed warnings appear on the next read of the model.
-- `get_threat_model` — retrieve a model's structure (excludes COs by default; use `include_cos=True` to include them). The answers to its questions are counted and left out unless `include_clarifications=True`, which pages them. A read longer than 200,000 characters is cut, and `cuts` names what was cut and the read that serves it. `include_inventory_completeness=True` adds how much of the inventory the claims rest on: for each entity holding the tier down, `grounding_gaps` names every ground it lacks and the act that supplies it (the tool and its `mcp_arguments`, ready to send once the angle-bracketed values are filled).
-- `query_threat_model` — ask questions about an existing model. It only answers; it never changes the model.
-- `list_threat_models` — browse existing models.
-- `update_threat_model` — a model's metadata: `name` (no new version; titles are unique within a workspace, case-insensitive), `parent_id` or `clear_parent` (its place on the recursive composition tree; cycles and over-deep chains are refused; no new version), and `provenance_*` (where its description came from; bumps the version).
-- `delete_threat_model` — permanently delete a model and all its data.
-- `export_report` — export a threat model. Its scope/format params produce a PDF, HTML, or CSV report, or the self-contained JSON audit archive of the model's current state (latest version, controls, live assertions with CI verdicts, findings, decisions in force, attestations, sufficiency signatures — independently verifiable without origin-instance access). The verdicts in it are the origin's record of what it claimed, which is what a third party checks; what an importing workspace credits is decided by its own verification (see `import_threat_model_archive`). The same tool produces a tag's auditor report (see Tags).
-- `import_threat_model_archive` — restore an audit archive into a workspace as version 1 of a new model. Its contents never pass through the call: the locally run package imports a `file` from its exports folder, and otherwise the answer's `import_in_app` is where the person imports it. Assigns a fresh model_id every time; a title already used in the workspace gets a numbered suffix (`Checkout (2)`). The restored model arrives unverified: the tier verdicts and run-attested flags on its assertions are the origin's record and are not credited here, so plan for the model to read unverified until verification runs against code this workspace can reach. It queues no judgement either: the result's `judgement` is the estimate, and `judge_objectives` with `confirm_estimate=True` queues it.
-- `get_export_status`: an export runs in the background: poll it until it is done, and give the person its `download_url`, a page where a signed-in person downloads the file.
-- `get_objective_grouping` / `set_objective_grouping`: what grouping a model's objectives by asset groups would do (assets the same for every objective judged together: one objective per group and attacker), read on a copy; then group them, or stop grouping, naming the `model_version` it returned. Relay the groups and objective counts to the person first.
-
-## Controls and assertions
-
-A threat model produces control objectives. Controls are derived from these and represent specific security requirements to implement. Assertions are typed, machine-verifiable claims about system properties that prove a control is satisfied. A system property can be verified by examining source code, configuration files, infrastructure definitions, or external service settings.
-
-**Key tools:**
-- `get_controls` — lists controls with current status; pass a single control id to read just one. Use `summary_only=True` for a compact response (id, description, status, verification_status, assertion_count, co_ids, assumption_groups, attestation_dependency).
-- `get_control_objectives` — lists COs with which controls cover each one; pass a single CO id to read just one. Pair with `get_reachability_verdicts` to surface composer reachability state per CO before linking assumptions or regenerating.
-- `submit_assertions` — provide proof for a control. Call `get_assertion_types` for the types and their params; the tool description is prose your client may shorten. Always verify locally first: `mipiti-verify verify <type> -p key=value --project-root .` Read the target file and confirm a reviewer would agree with the claim.
-- **Assertion design: prefer decomposition over breadth.** Tier 2 (semantic LLM check) evaluates each assertion with only its own check-type evidence. A single broad claim like "X calls Y to do A and B using C" will pass Tier 1 but fail Tier 2 — the mechanical evidence (e.g., a function_calls result) doesn't surface facts A, B, C. Split into multiple atomic assertions — one for each narrow aspect — each with a check type that directly shows the relevant code (`pattern_matches` on the specific line, `function_exists` for the named function, etc.). Submit them as a group on the same control. Sufficiency combines them; individually each is trivially provable.
-- **Behavioral clauses need a test, not just a mechanism.** A clause such as "rejects an expired token" is shown to *exist* by a structural type (`function_exists`, `pattern_matches`) and shown to *hold* only by a test that exercised it. `test_exists` proves the test file is in the tree and nothing ran; `test_attested` proves it passed: a statement the repository's own CI workflow signed about a run against the commit under verification, which a developer machine cannot produce. It says nothing about a control the run had switched off, so pin the control on with the `env` param when it is configuration-gated, and pair it with the structural assertion for the mechanism. Coverage of the control's code path is not proven. A signed pass is strong tier-1 evidence, not a verdict: sufficiency still decides whether the clause is covered. An unsigned statement or an unattested run still covers the clause but is reported as a *claim*, never a witness.
-- **A for-all clause needs a sound witness, not more tests.** Every assertion type declares a soundness class, returned by `get_assertion_types`: `presence` (a construct exists), `under_approximating_scan` (a pattern scan; clean proves absence of the form only), `existential_witness` (a signed run passed; proves the path it drove), `sound_over_approximation` (every sink site in a declared scope is a safe form or a reviewed exception) and `by_construction` (the sink accepts only a boundary type whose construction is default-denied). A clause that ranges over every entry of a surface — every endpoint, every query, every frame — is credited only by a witness of one of the two sound classes, bound to it with `covers`; `get_assertion_types` returns those classes in `sound_classes` and the types that carry them, and `get_control_work_order`'s `assertion_contract.sound_types` names the ones the platform takes. A test proves only the path it drove, and an attestation is a responsible party's claim, never a proof over every site. Read the work order before writing evidence: where the order names a required class for a clause, `required_evidence` carries the clause id to put in `covers` and a `suggested_submission` skeleton whose `<...>` placeholders you replace, and when a clause reads unverifiable by the current evidence, submit the named class rather than more tests. Where both are offered, prefer `typed_boundary` when the sinks accept a boundary type; otherwise `sink_default_deny`. Hardware sources are covered by the same two types: an assignment or a module instantiation is a sink. Where `sound_types` is empty, no type the platform offers discharges a for-all clause, and the acts that remain are the ones the order names: scope the asset to the component the attacker actually reaches, attest a `point` extent with its reason, or record a risk acceptance or a not-applicable disposition.
-- **Bind evidence to what it proves.** Each submitted assertion may carry `covers`: the objective id (`CO-NN`) or, on a multi-clause control, the clause ids (`cls_…`) that `get_control_work_order` names in `required_evidence`. The form of the declaration is refused on arrival when it is malformed. A declared binding survives review; an undeclared one is inferred by review and capped below sound credit. Resubmit the assertion with `covers` to change the declaration.
-- `list_assertions` / `delete_assertion` — list active assertions for a control; delete stale or incorrect ones before resubmitting.
-- `update_control_status` — mark implemented or not_implemented. Requires at least one assertion BEFORE marking implemented. Always submit assertions first, then update status.
-- `get_verification_report` — shows which controls are verified, which have sufficiency gaps, and which lack assertions entirely. Read `sufficiency_details` for the specific aspects that still need proof. Each `sufficiency` block also carries `misaligned_assertion_ids` (off-topic assertions that should be rebound, superseded, or rewritten — do not treat them as evidence) and `stale: true` (the stored verdict no longer matches the control's current inputs). Reading does not queue a re-evaluation: the write that changed a control queues its own, so re-read later for the refreshed verdict.
-- `get_sufficiency` — quick check: do assertions for a single control collectively cover all aspects? Evaluated server-side at submission. For the per-clause work list read `get_control_work_order`: where the order names a required class for a clause, `required_evidence` carries the class, the clause id to bind evidence to, and a submission skeleton to fill in.
-- `get_mitigation_groups` — get the current group structure for a CO with control details (id, description, status) for each entry. Shows numbered groups (AND within, OR across), defense-in-depth controls, and unmapped controls available for assignment. Use before `set_mitigation_groups`, when reviewing why a CO is at_risk, or to find unmapped controls.
-- `set_mitigation_groups` — set which controls are required vs defense-in-depth for a CO. Use when a control is blocking a CO but is redundant with existing mitigations (e.g., HMAC signing redundant with TLS + content hash), or when restructuring alternative mitigation paths. Groups define: within group AND (all required), across groups OR (any complete group mitigates). AI-gated: rejected if the new structure doesn't satisfy the CO.
-- `refine_control` — modify a control's description if it doesn't match the actual security requirement. **After an accepted refinement** the control's assertions are kept and judged again against the new description in the background: one that still fits keeps counting as evidence, and one that no longer fits is flagged, so read `get_sufficiency` once the re-judgement lands and replace what it names. Nothing is superseded by the refinement itself (`superseded_assertions` is always 0).
-- `remap_control`: set a control's objective mappings directly, with no AI gate, when the correct objectives are known (for example after an entity edit left stale mappings). `apply_control_changeset` applies several remaps, deletions and group settings as one transaction, all or nothing: use it to deduplicate controls in one step.
-- `resolve_verdict_divergences`: accept a batch of the coverage divergences `get_verdict_divergence` shows as mapping changes (a missing mapping added, a spurious one removed), or dismiss them; the answer separates what was applied from what was skipped.
-- `delete_control` — soft-delete a control with justification. Blocked if it is the only control covering a CO — add a replacement first.
-- `import_controls` — import existing controls from JSON or free text, auto-mapped to COs and deduplicated against existing controls. They await their judgement: the groups they join credit nothing until `judge_imported_controls` is asked for.
-- `edit_evidence` — attach (`action="add"`) or detach (`action="remove"`) auxiliary metadata (docs, links, artifacts) on a control. Evidence is contextual only — it does NOT prove a control is implemented. Only assertions do that.
-- `regenerate_controls` — propose a regeneration of the controls (it starts nothing; `start_control_build` starts it). Supports `mode="per_co"` for thorough single-responsibility generation, and `co_ids="CO1,CO5"` to regenerate only specific COs (preserving other controls). Controls whose descriptions survive unchanged keep their implementation status, assertions, and mappings.
-- `start_control_build` / `discard_control_build` — start the model's proposed control build after reviewing it, or drop a held one. See **Control builds** below.
-- `list_control_revisions` / `undo_model_change` — every change to a version's controls with its author; undo the latest change (`target="controls"`, latest first, no redo), or revert the latest model version to a copy of the latest earlier version not already discarded (`target="version"`).
-
-**Workflow — handle in this order:**
-
-1. **Controls outside the system boundary** (externally handled): Read each not_implemented control description. If it describes something the system owner cannot implement (e.g., "restrict CI runner egress", "vendor maintains PCI DSS certification") — it belongs outside your trust boundary. Use `set_control_assumption_groups` to link it to an existing assumption, or create an assumption first with `add_assumption`. Do NOT submit codebase assertions for controls outside your boundary. The platform runs an AI relevance gate on every assumption-to-control linkage; if the assumption's description doesn't cover what the control requires, the call raises and there is no override. If rejected, either pick an assumption that covers the control or edit the assumption's description to make coverage explicit. `set_control_assumption_groups` handles both the simple single-assumption, single-group case and compound ("AS1 AND AS2") or multi-path ("AS1 OR AS2") cases.
-
-2. **Controls already satisfied by existing code** (no code changes): use `get_controls` to list controls. For each, search the codebase for code that already implements it. If found, craft assertions that prove the implementation, verify locally, submit assertions, then call `update_control_status` to mark as implemented.
-
-3. **Sufficiency gaps on verified controls** (no code changes): call `get_verification_report` and read `sufficiency_details` for controls that are partially verified. These are implemented but some aspects lack proof. Search the codebase for code that proves the missing aspects and submit additional assertions. If you cannot find proof for specific aspects, call `check_control_gaps` — the control's prescribed mechanism may need refinement.
-
-4. **Controls requiring implementation** (code changes needed): before implementing, call `check_control_gaps` to verify the control's mechanism is appropriate. Then search the codebase for existing mechanisms that may already address the control. If found, call `refine_control` with `codebase_findings` — the platform evaluates whether the existing mechanism satisfies the objective and proposes a revised control if so. If accepted, submit assertions for the refined control. If rejected or no existing mechanism found, implement as prescribed, submit assertions, and update status.
-
-Sufficiency is evaluated automatically server-side when assertions are submitted — no manual trigger needed.
-
-Before implementing a control call `get_control_work_order`; reconcile with `reconcile_model`; check `list_decisions` before proposing; a refused judgment (403 with `escalation_id`, or for an attestation the edit's `attestation.escalation_id`) is parked for a person — do not retry, poll `list_proposals`.
-
-**Behavioural model.** A model can carry a behavioural model: what the system does, as elements, actions and zones taken from its description. `get_behavioural_model` reads it and reports whether it has none, needs answers, is extracted, is confirmed, or has gone stale; `extract_behavioural_model` gives one to a model that has none. An extraction is paid: call it for the estimate, RELAY THE ESTIMATE TO THE PERSON, and confirm only when they agree; never confirm on your own. `get_behavioural_threats` returns the possible threats per objective: relay a possible threat to the person together with its default questions first, since an answer that settles a default removes it. Open behavioural questions appear on `get_review_queue` (`behavioural_question`, and `behavioural_link` for an element not yet linked to an asset or trust boundary). `get_behavioural_links` reads the links from elements and zones to the assets and trust boundaries, with the matches proposed; elements added since the model was matched (`never_matched`) are matched by `match_behavioural_links`, a paid action: RELAY THE ESTIMATE TO THE PERSON and confirm only when they agree. A question may carry proposals: `accept_behavioural_proposal` lands exactly its part changes over the version it was read on (each element it removes named in `accept_removals` only with the person's agreement), and `decline_behavioural_proposal` says it is not what the system does, leaving the question open; both are judgments. Where `get_behavioural_model` reports `waiting_on: "reread"`, a description change was never read into the model: `reread_behavioural_description` estimates its re-reading and, confirmed with the person's agreement, runs it. Answer a question only from what the code or the owner shows, and say unknown otherwise. Answer in your own words, describing what the system does; never paste code into an answer. An answer read from the code cites the lines read, and only as `{path, lines, digest}` (`cites`; no code is ever sent: the locally run package computes a missing digest itself, and on the hosted server run `mipiti-verify cite <path>:<lines>` for it); CI re-checks them on every run, and an answer whose cited code changed or went is listed by `get_unconfirmed_answers` and credits nothing until you re-read that code as it is now and either re-confirm it (`reconfirm_behavioural_answer`, free, citing the lines re-read) or correct it. A question served `being_read` or `awaiting_fix` (opening "Awaiting a platform fix") was answered and is Mipiti's to read: nothing is owed and it is never answered again. One awaiting a fix holds back no generation; the objectives its statements are about read `pending_statement` until they are read. Answers (`answer_behavioural_questions`), element edits (`edit_behavioural_element`), removals of an element the system does not have (`remove_behavioural_element`, refused while anything names it, withheld from every later extraction), releases of an element held as written (`release_behavioural_element`, or `release_behavioural_elements` for several in one version, which is how to answer many `held` questions: an element whose `rank` is `declared` is never changed by an extraction, so a correcting answer reaches it only once it is released or edited; a question of closure `held` asks for one), link declarations (`declare_behavioural_link`, `accept_behavioural_link_proposals`) and confirmation (`confirm_behavioural_model`) are judgments: a program's is refused with 403 and an `escalation_id` unless the workspace delegates it, so do not retry. An answer, an element edit and a confirmation each create a model version. A control's delta is read with `get_control_delta`, each edit in words beside its quotes; `submit_control_delta` stores a draft, checked and never declared. Declaring a delta is a person's act: `request_delta_second_reading` reads the text a second time (paid: RELAY THE ESTIMATE TO THE PERSON first), `declare_control_delta` without `confirm` previews the declaration and its differences, which you relay, and a program's confirmation is always parked for a person. A declared control's sufficiency is judged against its declaration (`get_sufficiency`'s `commitments`), and a cross-check asks whether its text commits to more; an open finding of it keeps the control insufficient until a person dismisses it in the app, which is never a program's act, so relay it. A `generate_threat_model` that returns `needs_answers` stopped on questions only the description's owner can answer: relay them and answer them. One that returns `extracting` saved the model and extracts its behaviour in the background. Follow an extraction with `get_behavioural_model(view="status", wait_seconds=50)`, which answers when the job moves and reports its progress meanwhile, until `extraction.job` is null; `view="questions"` pages the open questions without the whole model, and `view="answers"` the answers it holds (read it to review or correct them). Once it reports `generation_ready`, call `generate_from_behavioural_model` with the `model_id`: it takes no description (a `generate_threat_model` naming a `model_id` with a description is refused, `resume_takes_no_description`). Before submitting answers, call `answer_behavioural_questions` with `dry_run=true`: it records nothing and says whether they extract and which questions they leave or raise, so you answer those too and submit once. `get_behavioural_threats` is paged (`offset`, `limit`, `co_id`, `standing`): read on from `next_offset`. A question about the model's own structure carries `structured`: its `answer` is the shape to send (a sentence that describes nothing is answered `{"describes": [...]}`), the rest the ids it may name. Answer it with `structured`, which edits the model at once with no extraction, where words are only read by the next extraction. Where the offer carries `new_zones` or `new_actors`, an answer may name a zone or a receiver the model lacks, and it is added. A question about what a zone holds (closure `zone_contents`: "What does the system keep in, or send to, <zone>?", or "<action> sends <values> over <channel> to <zone>, and the model holds none of it as an element") offers the `contents` form: `structured: {"elements": [...]}`, each element an id, or `{"id": "<id>", "secret": true}` for one that holds a secret. An id the offer lists under `elements` names an element already in the zone; any other id is a new element, declared in that zone, kept there, with one field (a secret where marked, else a plain value). The answer closes the question at once, with no extraction, and only widens what is analysed. An id another element holds elsewhere is refused 409 `id_in_use`; an empty or malformed list is refused 422 `structured_malformed`. The question takes one dismissal besides a fact: `disposition: "not_needed"`, saying the zone holds nothing of the system's; it stands while the zone, or what is sent there, is as it was asked about. `unknown` is refused. `get_behavioural_attackers` reads the attacker closure on a generated model: the attackers its credential classes say the inventory lacks (`add_proposed_attacker`, or `dismiss_proposed_attacker` with why, the whole proposal or, for a part of the zones nobody stands at, the `zones` no attacker reaches; where two proposals hold the same classes, name one by a `zone` of it), attackers standing for zones of several capabilities offered split (`split_grouped_attacker`, naming each part's zones, or `keep_attacker_whole` with why) and questions asking what an attacker holds (`answer_attacker_credentials`, whose answer sets its privileges by rule; `edit_attacker` then refuses a privileges change, 409 `privileges_from_holdings`). Each act is a judgment, as an answer is, and answers with the closure's counts rather than its lists. `get_inventory_judgements` reads what the per-entity checks found about the inventory: entries that may be one entity, and entities whose taxonomy tags are unchecked; `request_inventory_checks` queues the checks owed, `decide_inventory_pair` records that two entries are or are not one entity, and `declare_inventory_tags` the primitives an entity answers. Both are judgments (`inventory_pair_decided`, `inventory_tag_declared`), and nothing merges or removes an entity. `get_behavioural_duplicates` reads the pairs of actions the behavioural model may hold twice (`exact`, or `footprint`: the same classes, fields and channels, apart in a detail); they are also on `get_review_queue` (`behavioural_duplicate`, each pair with both actions whole). Decide one from the code with `decide_behavioural_duplicate`: `same: true` merges the duplicate into the action kept, its answers moved with it and nothing recorded as missing, a person's act (a program's is parked for a person with its evidence, so do not retry); `same: false` keeps them apart, a judgment as an answer is, and the pair is not offered again while neither changes. `extraction.dropped_elements` lists what an extraction could not keep, with the sentence each came from. Each is asked by a question of its own (closure `dropped`), which holds the model until the element is back: answer it with what the element does (a fact the next extraction reads), or edit the element in with `edit_behavioural_element`. It takes no dismissal (`not_needed` or `unknown` is refused 422 `not_dismissable`): a dropped element leaves out behaviour the text states, which no dismissal makes up for. A question of closure `traced` about an element released since it was read, or whose quote cites an answer a later fact replaced, holds nothing, and once the model holds a behavioural model no extraction or regeneration settles it: answer it from the source (where the quote comes from), with the correction that stands, or edit the element. The model's `waiting_on` names what it waits on there (`source_answer`, `correction`, or `regeneration` where it was read from facts since replaced) and `waiting_hint` says what settles it; a regeneration is paid, estimated first with `regenerate_behavioural_model`. Asking to extract again while an extraction is queued or running, or with no answer given since it started, is refused (409 `extraction_running`): poll it instead. Where `extraction.superseded` is set, a release changed what an extraction produces since the model was extracted: ask for the extraction (`answer_behavioural_questions` with `extract_now=true`, no answer needed) and it runs with the questions open, asking again only what it still finds, once; its `billed_to` says whether it is Mipiti's (the release fixed something that extraction got wrong) or the caller's. Relay that to the person before asking, as any paid action. On a model holding a behavioural model that call is a regeneration's estimate and queues nothing: confirm it with `regenerate_behavioural_model` (`confirm_estimate=true` and the `model_version` it names) once the person agrees. `public` lets anyone invoke an action and authorises no one to change or read what it touches; an element changed from outside takes no writer (409 `outside_default`: answer its default question). A question marked `awaiting_fix` was answered; there is nothing more to answer. Where the code does more or less than a sentence, `decide_drift_intent` says whether that was intended or a defect (or propose it with `create_proposal` kind `drift_intent`), and a `description_revision` proposal revises the description when `drift.revision_suggested` is true. Obligations the analysis cannot settle can be model-checked: `request_model_check` is paid, so call it for the estimate, RELAY THE ESTIMATE AND ITS NOTICES TO THE PERSON, and confirm only when they agree; poll `get_model_check`, and `manage_model_check` pauses, resumes or discards it.
-
-**Diagnosing "implemented but not verified" — check in this order.** A control that is marked implemented but still reads `partially_verified` is the most common state you will meet, and the fields are easy to misread. Work down this list and stop at the first hit; do NOT skip to a recompute.
-
-1. `get_sufficiency` (or `get_verification_report` for the whole model) — **start here, it is free and it is usually the answer.** If `status` is `insufficient`, `details` names each uncovered clause and the evidence that would close it. That is the work list. Write those assertions.
-2. Check the clause against reality. If the control describes a mechanism the system deliberately does not use (it returns 404 where the control demands 403, say), the DESCRIPTION is what is wrong — `refine_control`, do not manufacture evidence to match prose no one intends to honour.
-3. `list_assertions` — only if sufficiency looks fine. A `fail` on `tier1_status`/`tier2_status` means the evidence itself is broken. `coherence_status: "pending"` is advisory: it is not a blocker and not a missing verdict.
-4. `recompute_verdicts` — **only** when control-to-CO MAPPINGS look wrong (`get_verdict_divergence` shows missing/spurious mappings). It does not compute per-control sufficiency or assertion coherence, it costs credits proportional to model size, and running it for a sufficiency gap changes nothing. Its default `mode="quote"` returns the estimate and enqueues nothing: show the operator the number first, then call it with `mode="recompute"`.
-
-The general rule: exhaust the free read-only verdict surfaces before recommending any metered write.
-
-## When you hit an implementation constraint mid-coding
-
-When a reviewer, hardware limit, library bound, or operator decision forces you off the prescribed mechanism (e.g., "this device only supports AES-128, not AES-256"), do NOT silently weaken the existing control or its assertions. Record the constraint structurally so the threat model reflects reality and the audit trail captures the reasoning. Use this 3-step pattern:
-
-1. **Add the alternative control** — call `import_controls` with a single-entry `controls_json` describing the weaker-but-feasible mechanism. Set `co_ids` to the affected CO. Set `framework_refs` **honestly**: include only bindings the alternative actually satisfies — drop any that the weaker mechanism cannot meet. Then call `assign_to_components` to scope it to the constrained component(s) only, so the original control still applies elsewhere.
-
-2. **Declare them as OR-alternatives** — call `set_mitigation_groups` on the affected CO with the original (strict) control in one group and the new (weaker) control in another (across groups = OR). Pass the operator's plain-language constraint reason in `justification` — it flows into the AI gate's verdict and the activity log.
-
-3. **Record the constraint context** — call `add_assumption` with `linked_co_ids=[<co>]` capturing what reviewer or system imposed the constraint, the rationale, and any expiry conditions (e.g., "hardware refresh in 2027 lifts the AES-128 limit"). Then `submit_attestation` so the assumption is active.
-
-If the alternative drops a framework binding the original carried, the platform automatically emits a `framework_binding_asymmetry` finding for the security team to triage — surfaced via `list_findings` and `get_findings_risks`.
-
-## Assurance posture
-
-- `assess_model` — deterministic assessment of all control objectives. Returns mitigated/at_risk/unassessed counts and progressive metrics (defined/implemented/verified COs). Use `summary_only=True` for a compact response with just the counts and a contextual `message` explaining the current state (e.g., "13 controls not implemented, blocking 35 COs"). Use `status` to filter, `offset`/`limit` to paginate, passing back the `snapshot` the first page names so every page comes from one evaluation. Each CO assessment includes `mitigated_by: "controls" | "assumption" | null` — `"assumption"` is a fully resolved state, not a gap. Only `at_risk` and `unassessed` COs require action.
-
-**Reachability and risk reason**: Reachability per CO is exposed by `get_reachability_verdicts` (deterministic-computation provenance — re-derived from structural primitives, never persisted). Each CO assessment also includes:
-- `risk_reason` — why a non-mitigated CO is at risk: `missing_controls` (implement controls), `pending_attestation` (submit an attestation for the linked boundary assumption), `expired_attestation` (renew an expired attestation), `unassessed` (generate controls or create an assumption), `coverage_gap` (controls are implemented but do not span the CO's full threat — add controls to close the gap, or dismiss/accept if intentional), `insufficient_by_design` (the controls *defined* for the CO's mitigation group would not mitigate the objective even if fully implemented — a design gap, not an implementation gap; redesign or add controls so the group can span the threat), `no_mitigation_group` (controls address the objective and none of them is grouped, so nothing states which are required together), `awaiting_judgement` (a group is built and nothing has judged whether it covers the objective), `possible_threat` (the behavioural analysis, not a judge, found a way in that no control's stated change closes), `computing` (the behavioural analysis the objective's answer waits on is being computed), `pending_statement` (a statement of an owner's answer that Mipiti has not read into the behavioural model yet is about the objective, so nothing is credited on it until it is read). `insufficient_by_design` is more binding than `missing_controls` and takes precedence over it.
-
-**Two of those reasons are not evidence gaps and adding controls will not move them.** `no_mitigation_group` and `awaiting_judgement` both say the objective's controls may be complete and the missing thing is a statement about them: which of them are required together, and whether that set covers the objective. Read them as such before generating anything.
-- `pending_assumption_ids` / `expired_assumption_ids` — assumption IDs that need attestation action.
-
-**Before acting on any risk_reason, check whether a control is actually REQUIRED for the objective.** `get_mitigation_groups` splits a CO's controls into numbered groups (within=AND, across=OR) and `defense_in_depth`. Only the groups earn mitigation credit. If a CO has controls attached but ALL of them sit in `defense_in_depth`, or it has no groups at all, then nothing is required to mitigate it and the CO cannot leave at-risk no matter how many controls you generate or how much evidence you submit. That is a modelling gap, not an evidence gap: decide which controls genuinely carry the objective and place them in a required group with `set_mitigation_groups` (AI-gated, so the structure has to actually satisfy the CO). Generating or proving controls in this state is wasted work.
-
-**Action routing by risk_reason**: `missing_controls` → implement controls and submit assertions. `pending_attestation` → call `submit_attestation` for the assumption IDs listed in `pending_assumption_ids` — do NOT try to implement controls for boundary-excluded COs. `expired_attestation` → call `submit_attestation` to renew for the assumption IDs listed in `expired_assumption_ids`. `unassessed` → the CO has no controls: read the model's `proposal` in `get_control_generation_status` (or propose one with `regenerate_controls`) and, once the user agrees to its estimate, start it with `start_control_build`. If the composer says the CO is indeterminate (per `get_reachability_verdicts`), the model is missing structure — supply it (position the attacker, scope the asset to a component) rather than asserting a conclusion. If the objective genuinely does not apply to this system, record that with `create_co_disposition`: the objective stays in the matrix and the counts, carrying the owner and justification, instead of disappearing. `coverage_gap` → the controls are implemented but leave part of the CO's threat unaddressed. Inspect the linked `coverage_gap` finding via `list_findings` for the uncovered aspects + suggested control, add controls (`regenerate_controls` / `import_controls`) and submit assertions; if it's a false positive `dismiss` the finding, or if intentional record a risk acceptance / assumption. `insufficient_by_design` → the controls *defined* for the CO's mitigation group would not mitigate the objective even if fully implemented. Do NOT just implement the defined controls — that will not help. Inspect the linked `insufficient_by_design` finding via `list_findings` for the rationale, then redesign or ADD controls to the mitigation group (`regenerate_controls` / `import_controls`, then `set_mitigation_groups`) so the group can actually span the objective's threat, and submit assertions; if it's a false positive `dismiss` the finding, or if intentional record a risk acceptance / assumption. (Contrast with `missing_controls`, where the defined controls *would* mitigate the CO and you simply implement them and submit assertions.) `no_mitigation_group` → decide which controls genuinely carry the objective and place them in a required group with `set_mitigation_groups`; do NOT generate more controls, the ones that matter are already there. `awaiting_judgement` → call `judge_objective` on the CO, or `judge_objectives` for all of them at once. Nothing has decided whether its group covers it, so neither implementing nor adding controls changes the reason; the remedy is the judgement. It may come back insufficient, which moves the objective to `coverage_gap` / `insufficient_by_design` and names real work — that is the answer, not a failure. `possible_threat` → read the threats with `get_behavioural_threats`: answering the default questions they rest on may remove them, a model check settles them either way, and `strengthen_controls` can add a control that closes one. `computing` and `pending_statement` → nothing is owed by you or the user: the platform's analysis, or its reading of the answer, lands it. Do not generate, group, judge or attest to move them, and do not answer the question again; read the assessment again later.
-
-## Working a model's review queue
-
-To work a model's review queue (decisions, proposals, behavioural questions, entity flags), call `get_review_playbook` first and follow it: it gives the procedure for each kind of item, the model's open items, what you may decide under the workspace's delegation policy, and the paid acts that need the person's agreement to their estimate. Pass `evidence` (the citations the judgment rests on) on every judgment. Proposals and parked escalations are decided with `decide_proposal`, or several of one model together with `decide_proposals`, each a judgment under the workspace's delegation policy. Close the review run it opens with `close_review_run` and give the person the digest it returns; `get_review_run` reads a run's digest again, with the undo of each decision.
-
-## Gap discovery
-
-For controls with status not_implemented, determine whether the code already implements them (submit assertions) or genuinely lacks them (submit findings):
-- `get_review_queue` — start here for periodic maintenance: returns controls not reviewed in 90+ days. For each stale control, verify its assertions still hold against the current codebase.
-- `get_scan_prompt` — returns targeted prompts for scanning the codebase against specific not_implemented controls (this is the security-control kind; the same tool serves the functional-conformance per-test briefs when you pass the functional kind — see Functional conformance).
-- `check_control_gaps` — AI-powered gap analysis across all controls.
-- `submit_findings` — report confirmed gaps where controls are missing.
-- `list_findings` / `update_finding` — track finding lifecycle.
-- `get_findings_risks` — workspace-wide dashboard: open findings, active risk acceptances, and at-risk Control Objectives in one call. Use as the triage entry point when the operator asks "what's open?" / "what should I work on next?".
-- `get_risk_view` — Prioritized Risk View rows for a specific target (pass the scope — a model, or a tag) with risk dimensions, control coverage counts, and open-finding counts per CO. Use when narrowing from workspace-wide to a specific target.
-- `get_remediation_leverage` — for one model, the not-yet-satisfied controls ranked by how many control objectives each closes, plus a greedy minimal fix order. Use to prioritize implementation: which controls to build first for the shortest path to coverage; each entry names its owning model, so a high-leverage control inherited from a parent model is clear.
-- `get_design_leverage`: the attacker positions and assets whose removal BY DESIGN would take the most critical and high at-risk objectives out of the matrix. Use it when weighing a design change against implementing controls.
-- `get_cwe_catalog` / `classify_model_cwe` / `get_model_cwe_tags`: where CWE classification is turned on (`get_cwe_catalog`'s `enabled`), tag a model's objectives with weaknesses chosen only from the platform's catalog, and read the tags; a tag marked `stale` is refreshed by classifying again.
-- `model_coherence_report`: whether the model's structure holds together: component bindings, the repositories its assertions name, and whether every objective is structurally reachable; each finding names the ids to fix.
-- `list_risk_acceptances` — see which risks have been explicitly accepted on a model (with owner, justification, review deadline) so you can separate intentional acceptances from genuinely unaddressed gaps.
-- `create_risk_acceptance` — record a deliberate acceptance of a control objective's residual risk (owner, justification, review deadline) so a known-and-accepted decision is explicit and auditable rather than an implicit gap.
-- `create_co_disposition` — record that a control objective DOES NOT APPLY to this system (owner, justification, review deadline). The sibling of a risk acceptance, and the difference is the claim: an acceptance says the exposure is real and is being carried; a disposition says the objective does not apply here at all. The objective is NOT removed — it stays in the matrix and in every coverage count, reported in its own class with the owner and justification attached, so a reviewer can challenge the judgment. What it does suppress is work: no controls are generated for it and no coverage gap is raised against it.
-- `list_co_dispositions` — see every signed judgment on a model's objectives (both kinds, including expired and revoked ones, which are part of the audit trail). Read this before authoring a new one: an existing judgment may already cover the objective, or may have expired and need re-signing rather than duplicating.
-- `revoke_co_disposition`: revoke a signed judgment (a not-applicable disposition or a risk acceptance). Terminal: it stays in the audit trail and never comes back; sign a new one if the claim holds again. The objective returns to the posture its controls give it.
-- `recompute_verdicts` — `mode="quote"` (the default) returns the cost estimate and enqueues nothing; `mode="recompute"` forces a fresh evaluation of every control's coverage verdict and every live CO's group-sufficiency verdict when the surfaced divergences look stale; `mode="retry_parked"` re-runs only the verdicts a transient failure parked. Work runs in the background, with a spend status object (an exhausted status means the work is queued and resumes automatically — never dropped).
-- `judge_objective` — have ONE control objective's mitigation group judged. The right tool for an objective reading `awaiting_judgement`; prefer it over `recompute_verdicts`, which sweeps the whole model and costs accordingly. Runs in the background and may consume credits. It is not a repair: the judgement can come back insufficient.
-- `judge_objectives` — the same for every objective that has no judgement for its current controls and none queued (the diagnosis's `not_judged` count). Call once for the estimate and show the user, then again with `confirm_estimate=True` to queue; any credits it consumes are metered as each judgement runs. Objectives with no mitigation group come back in `ungrouped` and are not judged.
-
-## Remediating findings (structural drift)
-
-The platform emits structural-drift findings (e.g. duplicate controls that accumulated from prior platform behavior, framework-binding asymmetries when mitigation groups have inconsistent compliance coverage) via list_findings. For findings whose kind supports automatic remediation, you can offer the operator a one-click cleanup flow:
-
-1. Call remediate_finding(finding_id) to see the proposed change: without `apply` it only previews. The response is a structured diff scoped to that one finding — typically very small.
-
-2. SHOW THE OPERATOR THE DIFF. Do not commit silently. The operator should see exactly which controls would be merged, what framework refs would consolidate, etc.
-
-3. Get the operator's confirmation AND a one-line rationale (e.g. "cleaning up duplicates from pre-fix trigger bug").
-
-4. Call remediate_finding(finding_id, apply=True, justification=<rationale>) to commit. The platform records who, what, and why for the audit trail.
-
-Never apply remediation without preview. The platform does not enforce this — it's the agent's responsibility to surface the change before committing.
-
-**Diagnose-and-hand-off findings.** Some finding kinds have NO automatic remediation handler (`remediate_finding` returns 422) — they describe a gap for you to resolve directly with the control tools, then submit assertions / `update_finding`: `coverage_gap` (the CO's controls do not span its full threat → add the missing controls via `regenerate_controls` / `import_controls`, or `dismiss` if a false positive, or record a risk acceptance / assumption if intentional), `insufficient_by_design` (the controls *defined* for the CO's mitigation group would not mitigate it even if fully implemented → do NOT just implement the defined controls; redesign or add controls to the mitigation group via `regenerate_controls` / `import_controls` + `set_mitigation_groups` so the group can span the threat, or `dismiss` if a false positive, or record a risk acceptance / assumption if intentional), `control_mechanism` (an existing control's mechanism is wrong and could not be corrected automatically → edit, split, or remove it; the finding's details list the control's full CO-set so you see the blast radius before changing a shared control), `misclassified_defense_in_depth` (a defense-in-depth control is load-bearing for a CO's coverage → promote it into that CO's mitigation group via `set_mitigation_groups`). Do not call `remediate_finding` for these kinds.
-
-## Project setup
-
-- `get_setup_status` — check which onboarding steps are done and which are pending. Call before suggesting setup actions to avoid repeating completed steps.
-- `complete_setup_step` — mark an onboarding step as done. Call after completing a setup action: `mcp_configured` (after MCP server is connected), `mipiti_verify_installed` (after installing mipiti-verify), `ci_secret_added` (after adding the API key to CI secrets), `ci_pipeline_added` (after adding the verification job to CI).
-
-## Trust boundaries and assumptions
-
-Trust boundaries and assumptions are versioned (CRUD creates new model versions with carry-forward).
-
-**Decision rule — control or assumption?** If a security requirement can be implemented and machine-verified in the codebase → it is a **control**. If it describes a property that must be upheld by an external party (customer, vendor, operator) and cannot be implemented by the system owner → it is an **assumption**. The trust boundary is the dividing line. When in doubt: if you cannot write a codebase assertion that proves it, it is an assumption.
-
-- `get_threat_model` — returns existing trust boundaries (along with assets, attackers, and assumptions). Use this to review current boundaries before adding or modifying them.
-- `add_trust_boundary` / `edit_trust_boundary` — create or edit trust boundaries (defines where trust transitions occur); soft-delete one with `remove_entity(entity_type="trust_boundary")`. `sealed=True` on its own is a suggestion; only an attested seal (`edit_trust_boundary` with `seal_source="attested"` and a `change_reason`, by a person or a program the workspace delegates `seal_attested` to) lets reachability decisively drop an objective past the boundary. A change to the boundary's `passes`, `crosses`, `neighbors` or `sealed` voids the attestation.
-- `add_assumption` — add an assumption, optionally linking it to COs it covers via `linked_co_ids`. Linked assumptions can mitigate COs when attested.
-- `edit_assumption` — update description and/or linked COs.
-- `remove_entity(entity_type="assumption")` — soft-delete an assumption (preserved for audit). Its CO links are cleared and its attestations retired; controls whose `assumption_groups` name it keep their groups, which credit nothing through it while it is deleted.
-- `restore_entity(entity_type="assumption")` — restore a soft-deleted assumption to active. Its CO links are not restored (set them again with `edit_assumption`), and it must be attested again before it counts anywhere it is linked or grouped.
-- `submit_attestation` — record that a responsible party affirmed an assumption holds. Provide `attested_by`, `statement`, and `expires_at` (ISO 8601, e.g. "2027-03-29T00:00:00Z"). Expiry triggers CO re-evaluation. Attesting accepts the assumption: a program is refused (403 with `escalation_id`) unless the workspace delegates `assumption_accepted` to it. Editing an assumption's description retires its attestation. An attestation is a claim: it can cover an existential clause and never a for-all one, and a CI-minted attestation is no stronger than the weakest assertion behind it.
-- `list_attestations` — attestation history for an assumption.
-
-**Assumption types**: Two types, set via `assumption_type` in `add_assumption`:
-- `non_applicability` — entity is not applicable to the feature. Requires CI verification (submit assertions + run mipiti-verify). Manual attestation is rejected. Originates from the taxonomy-classification step (which judges the feature against the closed 17-primitive taxonomy) or from operator-authored declarations. Generation-time validation failures on individual assets / attackers do NOT auto-create non-applicability assumptions; entities that exhaust the validation loop's retries receive a `quality_warning` field for the operator to review.
-- `external` (default) — responsibility handled by a third party that cannot be CI-verified against the codebase (e.g., vendor SLAs, infrastructure isolation, customer CI hardening). Allows manual attestation via `submit_attestation`.
-
-**Assumption-based mitigation**: An active assumption with linked COs and a current (non-expired) attestation mitigates those COs. The assessment reports `mitigated_by: "assumption"` — this is a resolved state, not a gap.
-
-**Control-level assumption groups**: For COs that span trust boundaries, individual controls can be marked as externally handled by assumptions. Assumption groups express alternative sets of external claims: within a group all assumptions must be active+attested (AND), any complete group suffices (OR).
-- `get_control_assumption_groups` / `set_control_assumption_groups` — inspect and set the full group structure. Use `set_control_assumption_groups` for every case: the common single-assumption, single-group case (write one assumption into group 1), compound cases ("AWS KMS + quarterly review" or "HSM + FIPS certification"), and multiple independent paths.
-
-**Violation workflow**: When an assumption is violated or attestation expires, affected COs become at-risk. Four remediation paths:
-1. Re-attest — `submit_attestation` with new expiry (assumption still valid)
-2. Restore — `restore_entity(entity_type="assumption")` if assumption was soft-deleted and is still valid; re-attest after restoring
-3. Convert to controls — `convert_assumption_to_controls` retires the assumption linkage and proposes the control build its COs owe; `start_control_build` starts it
-4. Accept risk — `create_risk_acceptance` (the exposure is real and is being carried), or `create_co_disposition` (the objective does not apply to this system at all). Both are signed, owned, justified and expiring; `list_co_dispositions` shows what is already recorded.
-
-## Composition (recursive-tree multi-model)
-
-Threat models can compose hierarchically — a child model inherits assets, attackers, components, trust boundaries, and baseline controls from its parent (and transitively from ancestors). With composition enabled, the effective model = own ⊕ inherited; the platform computes effective control objectives, coverage, compliance, reachability, attack paths, and finding inheritance over that composed view.
-
-**When to use**: a child model that shares a security baseline with its parent (e.g., a feature built on top of a multi-tenant platform that already has auth / MFA / RBAC / KMS controls). Composition lets the child operator focus on the feature's delta while the parent's controls credit the child automatically.
-
-### Reading the composed view
-
-Start with the overview, then drill in, all through `get_composition`:
-- `get_composition(view="overview")` — flag state, tree position, own-vs-inherited counts, reconciliation badge. Cheapest call (~1-2KB). Use first.
-- `get_composition(view="entities")` — full own + inherited entity set per kind.
-- `get_composition(view="objectives")` — effective CO list (classified own / cross / inherited).
-- `get_composition(view="coverage")` — effective coverage / compliance numbers.
-- `get_composition(view="attack_paths")` — AttackPath references resolved against the effective entity set (paths spanning inherited entities resolve cleanly).
-- `get_reachability_verdicts(composed=True)` — composed reachability verdicts.
-
-### Reconciliation — surfaced cross-tree duplicates
-
-When the same entity is authored on both the child and an ancestor (e.g., both name an "API Gateway" component), the detector surfaces it as a reconciliation candidate. Two tiers:
-- `certain` — identical name AND identical structural refs (same trust boundary / asset attachments). Auto-merge eligible.
-- `heuristic` — identical name only; structural refs differ. Triage needed.
-
-Tools:
-- `list_reconciliation_candidates` — the paginated candidate list with names, source-model titles, and reasons; `disposition="rejected"` lists the pairs rejected on the model instead.
-- `decide_reconciliation_candidate` — `decision="apply"` collapses a candidate onto the inherited entity; `decision="reject"` records "these are NOT duplicates" (the detector filters the pair out of future queues, durable at org scope); `decision="unreject"` undoes a rejection.
-
-### Mutations — lift and split
-
-When the operator confirms a duplicate should be reconciled, lift it to the lowest common ancestor (LCA). Inverse: split an ancestor entity down to specific descendants when the entity isn't shared after all.
-- `lift_composition_entity` — promote shared-anchor entity from two descendants to their LCA. Carries operator confirmations (LCA, third-party subtree acknowledgements, field-resolutions, attached-state resolutions, optional over-application-gate override). Emits `lift_applied`; audit pack surfaces under `lift_history`.
-- `split_composition_entity` — push an ancestor entity down to operator-chosen descendants. Emits `split_applied`; audit pack `split_history`.
-
-### Undo with divergence detection
-
-Both lift and split mutations are reversible. The divergence detector refuses the undo with enumerated reasons if state has continued to evolve since the mutation (e.g., entity edited after lift, re-lifted further up, descendant collision, attached-state mutation, model deletion).
-- `undo_composition_event`: by default (`dry_run=True`) a read-only preview of undoing a lift or split (pass the event type / id), returning `{plan, refusal}`; with `dry_run=False` it applies the inverse. Always preview FIRST. An applied undo emits one of:
-  - `lift_undone` — citing `original_event_id`.
-  - `split_undone` — citing `original_event_id`.
-
-**Operator pattern**: preview → inspect plan or refusal-reasons → if clean proceed with apply; if refused, surface the enumerated reasons (operator decides whether to edit the divergence manually or accept it).
-
-## Cross-model dependencies (delegation)
-
-Distinct from the parent/composition tree (containment): a *reliance* edge declares that one model depends on a control implemented in ANOTHER model — the right tool when a product is built on shared services (auth, logging, a shared datastore) rather than being a sub-part of them. The target is always a provider *control*, so credit terminates at a proven mechanism. Reliance is scoped to the current workspace: a consumer can only delegate to provider models in the SAME workspace (these tools don't see models across workspace boundaries), so pick the foundation from this workspace's models. These tools are available when the recursive-tree feature is enabled.
-
-- `declare_foundation` — mark a shared-service model as a foundation that advertises specific controls other models can delegate to.
-- `attach_foundation` — bulk flow: without `selections` it proposes which of a consumer's objectives each foundation capability covers (read-only, scored); with the chosen subset as `selections` it creates draft delegation edges for them.
-- `manage_reliance` — one edge at a time. `action="create"` declares a dependency: `delegated` (consumer has no local control for an objective; the provider handles it — pass `source_objective_id`) or `relied_upon` (consumer keeps its own control but its validity depends on the provider's — pass `source_control_id`). `action="confirm"` promotes a draft edge to active: edges run LLM semantic validation on creation and carry NO credit until confirmed, and only when validation returned `valid` (a `partial` or mode-mismatch is refused — never silently credited). `action="delete"` removes an edge.
-- `list_reliance` — a model's dependency edges (as consumer) plus who relies on it (as provider — the blast radius before changing its controls).
-
-A delegated objective is credited only while the provider control stays verified; if the provider control regresses or a refined mechanism no longer satisfies the consumer, the edge breaks and a finding is raised on the consumer.
-
-## Tags (grouping)
-
-A *tag* is an overlapping, semantics-free grouping of models — for audit scopes, ad-hoc selections, products or portfolios. It is a label, not a relationship: a model may carry MANY tags, and a tag never affects posture or credit (that's what delegation and composition are for). Use tags to organize and to get an aggregate view across a chosen set of models. The group tools act on tags.
-
-- `create_group` / `delete_group` — create or remove a tag (deleting affects the grouping only, never the member models).
-- `add_model_to_group` / `remove_model_from_group` — manage membership; a model can be in many tags at once. A model added to a tag takes on the frameworks the tag selected.
-- `list_groups` / `get_group` / `list_model_groups` — browse tags, read one with its members, or list a model's tags.
-- `get_group_dependencies` — the reliance edges among a tag's members, each with its status and whether it credits its objective.
-- `get_risk_view` — aggregate per-CO risk across a tag's members (`scope="tag"`). Delegation-aware, so a CO mitigated via a verified cross-model delegation reads as covered, consistent with the per-model assessment.
-
-A tag can also be a **compliance / audit scope** spanning several models: `select_compliance_frameworks` scoped to the tag selects frameworks for the tag and propagates them to its members; `get_compliance_report` scoped to the tag gives cross-model requirement coverage; `export_report` scoped to the tag produces the signed auditor HTML (every member's report, after the reliance edges among the members with their status).
-
-## Functional conformance
-
-Functional conformance proves a feature does what it was *specified* to do — the parallel of security controls, verified by the same assertion + CI engine. Capabilities are the behaviours the feature must deliver; each is tested against a taxonomy of operating conditions (nominal, boundary, dependency-failure, …), and a Functional Objective is a Given-When-Then acceptance criterion. Two ways to establish coverage:
-
-**Generate (top-down).** `generate_functional_objectives` derives capabilities, objectives, and the concrete tests to write; `get_scan_prompt` (pass the functional kind) returns the per-test brief; implement each test, register it with `add_functional_test`, then submit `TEST_EXISTS` + `TEST_ATTESTED` evidence with `submit_assertions` (pass `functional_test_id`) so CI verifies it.
-
-**Import (bottom-up) — bring the tests you already have.** `import_functional_tests` registers your existing codebase tests (optionally with the objectives they cover; the platform verifies each association is applicable before accepting it). For tests you don't map yourself, `suggest_functional_test_mappings` proposes which objective each one actually proves (judged on behaviour, with a confidence) and `associate_functional_test` confirms a mapping — so an existing suite counts toward conformance, not only Mipiti-specified tests.
-
-- `get_capabilities` — every capability, or one by `capability_id`.
-- `get_functional_objectives`: every functional objective (the full test plan), or one by `functional_objective_id`.
-- `get_functional_coverage` — the Capability × Condition coverage report; `gaps_only=True` returns just the actionable gaps (uncovered cells, failing/untested objectives).
-- `set_functional_satisfaction_groups` / `get_functional_satisfaction_groups` — when several tests must *together* prove an objective, group them (within a group all must pass; any complete group proves the objective).
-- `get_sufficiency` with `functional_test_id` — whether a test's submitted evidence is sufficient to prove the objective it targets.
+- Mipiti holds no source code: never send code text in any call. Describe behaviour in your own words; never paste code into an answer. Cite code only as `{path, lines, digest}`, the digest computed where the code is.
+- A paid act returns its estimate first. Relay it, and confirm only with the person's agreement or within the workspace's spending allowance; never confirm on your own.
+- Pass `evidence` (where it was shown) on every judgment. A refused judgment is parked for a person: never retry it.
+- A call that ended without its result: read the state before repeating it.
 """
 
-_INSTRUCTIONS_COMPLIANCE = """\
-
-## Compliance
-
-1. `list_compliance_frameworks` — available frameworks (SOC 2, ISO 27001, etc.).
-2. `import_compliance_framework` — import a customer-specific framework (regulatory, contractual, or internal program not covered by the built-ins). Accepts a JSON body with `name`, `requirements`, and the optional `level_definitions` per-level legend.
-3. `select_compliance_frameworks` — activate frameworks for a model (or, by scope, for a tag). **Automatically triggers auto-remediation** for a model: maps existing controls, excludes non-applicable requirements by taxonomy, and suggests/applies new entities for remaining gaps. Returns `auto_remediate_jobs` with job IDs for polling.
-4. `get_compliance_report` — coverage report for a model, or for a tag by scope (run after auto-remediation completes).
-5. `auto_remediate_compliance` — re-trigger auto-remediation manually (e.g. after model changes).
-6. `auto_map_controls` — map controls to framework requirements (runs automatically during auto-remediation, but can be triggered independently).
-7. `map_control_to_requirement` — manually map a specific control to a specific requirement (use when auto-mapping misses or misassigns).
-
-### Per-entity grades
-
-Some frameworks (IEC 62443, ISO/SAE 21434, NIST CSF, FIPS 140-3, Common Criteria) carry per-entity level grades alongside the control-to-requirement mapping:
-
-- `edit_component` with `target_sl` / `eal` / `fips_level` — set per-component IEC 62443 SL (1-4), CC EAL (1-7), FIPS 140-3 (1-4). Orthogonal axes; set whichever the customer program requires.
-- `set_control_objective_cal` — set per-CO ISO/SAE 21434 Cybersecurity Assurance Level (1-4). Lives on the CO identity table; survives soft-delete.
-- `update_organization` — set per-org IEC 62443-4-1 Maturity Level (1-5) and NIST CSF Tier (1-4). Admin-only.
-
-## Workspaces
-
-- Every MCP credential is bound to one workspace when it is issued (an API key by its scope, an OAuth token by the workspace chosen on the consent screen), and every tool operates in that workspace. To work in another workspace, connect with a credential issued for it; there is no tool that lists or switches workspaces.
-
-## Components
-
-Components bridge security architecture (trust boundaries) to code organization (repos). Add components to a model to scope controls to specific codebases AND to ground the deterministic reachability composer's asset-boundary derivation.
-
-- `add_component` — create a component with name, repo_url, and optional path (for monorepos) and trust_boundary_ids.
-- `edit_component` — modify a component; delete one with `remove_entity(entity_type="component")`.
-- `get_controls` with `component_id` — filter controls by component.
-- `assign_to_components` — link an asset (or a control) to one or more components. For an asset this drives the reachability composer's per-CO verdicts.
-
-### When to populate components
-
-`generate_threat_model` proposes speculative components (with `repo_url=""`) when no topology has been supplied. These are a starting point — refine them as code grounding emerges:
-
-- **Existing codebase**: a component is created against a model, so there is none to supply before one exists. Call `generate_threat_model` first, with the services you found written into `feature_description`, then `edit_component` on each speculative component it proposed, swapping `repo_url` and `path` to the real values, or `add_component` for the ones it missed.
-- **Planning conversation, no code yet**: call `generate_threat_model` directly; the LLM-proposed speculative components serve as a topology starting point the user/developer refines as the design firms up. `repo_url` stays empty until code exists; the coherence report flags `component_unbound` findings on speculative components so they're visible to auditors.
-
-A component with empty `repo_url` is the natural signal "speculative — not yet bound to code." A component with a populated `repo_url` is grounded. There is no separate status field — the binding is the state.
-
-But an empty `repo_url` covers two different things, and the component's trust boundary tells them apart. A component in one of YOUR internal zones (your own backend/frontend/service repos) is your code — ground it to the repo. A component in an EXTERNAL trust zone — e.g. a third-party service, the customer's IdP, or other infrastructure you call but do not own — has no repo of yours; leave it unbound, where `component_unbound` is the correct permanent marker of an external dependency, not a TODO. The test is the trust boundary, never "does some client code touch it": client code for almost every dependency lives in your repo, so that alone never justifies binding an external component.
-"""
-
-_INSTRUCTIONS_ASYNC = """\
-
-## Long-running operations
-
-`generate_threat_model`, `generate_from_behavioural_model`, `refine_threat_model`, `auto_remediate_compliance`, `auto_map_controls`, and `check_control_gaps` run LLM pipelines that may take several minutes. They block until complete and report progress automatically; no polling is needed for the operation itself. Entity writes (`add_asset`, `edit_asset`, `add_attacker`, `edit_attacker`, `remove_entity`) run as background jobs and report progress while they wait; a job a client stops waiting for finishes or fails on its own, so read the model before writing again.
-
-**Control builds.** A model's controls are built only by a build someone starts. Generating or refining a model, editing an entity, and `regenerate_controls` each PROPOSE a build and start nothing: their result carries `controls_status: "proposed"` and a `proposal` (what it would build, `estimated_credits` with its basis, and the `model_version`, `set_revision` and `scope_revision` a start must name), and `get_control_generation_status` shows the same `proposal`. Do not report controls as built, or wait for them, until a build has been started. The proposal also names what to review first: `flagged_entities` (a judge's warning, a rating nobody chose, a suspected duplicate) and `pending_attestations` (a seal, position or privileges that, once attested, would remove objectives from the build); neither blocks a start. A seal claims its boundary for every attacker behind it: where the true claim is only that one attacker has no path to an asset, `disposition_offers` names that attacker's waiting objectives, and `create_co_disposition` on each (the owner's judgement) is the narrower act. Review the model with the user, show them the estimate, and once they agree call `start_control_build(model_id, model_version, set_revision, scope_revision, confirm_estimate=True)`. To build only some of the objectives proposed, name them in `objective_ids` on both calls: the estimate is for those, the build keeps every other objective's controls, and the rest stays proposed. A model holds one proposal, so a narrower `regenerate_controls` merged into a broader proposal builds the broader one unless the start names the part. A `review_stale` refusal means the model, its controls or the objectives the build would author changed since you read the values: review again and start with the values it returns. A started build holds the model until it publishes: other writers of its controls are refused (`generation_active`), and reads show the last published controls. Poll `get_control_generation_status` (it returns `terminal` and a `hint`) until the status is terminal, then read the controls with `get_controls`. `deferred` means the workspace's daily background-analysis budget is used up; the build resumes automatically at the daily reset — surface that, no action needed. `paused` means someone stopped it: its work so far is kept but not published, and only `resume_control_generation` continues it. To stop a build the user did not want, call `pause_control_generation`; once it shows `paused`, `discard_control_build` drops its work and proposes it again, and the model can be deleted as usual.
-
-**Every change to the controls is a revision.** `list_control_revisions` shows who changed what; `undo_model_change(target="controls")` undoes the latest change (latest first, no redo); `undo_model_change(target="version")` replaces the latest model version with a copy of the latest earlier version not already discarded, keeping the replaced one in the history as discarded.
-
-**Strengthening runs when asked.** A completed build reports `strengthening` and a `diagnosis` (objectives covered, uncovered, undecided, judging, not judged, or waiting on an assumption decision). `judging` counts objectives whose judgement is queued: wait for them. `not_judged` counts objectives with no judgement for their current controls and none queued: to have them judged now, call `judge_objectives` (estimate first, then `confirm_estimate=True`). Unless the workspace strengthens automatically, nothing works on the uncovered ones until `strengthen_controls` is called: call it once to get the estimate, show the user, and call it again with `confirm_estimate=True` and the `model_version` and `set_revision` the estimate returned to start. A gap only the environment can close is answered with an assumption, never a control: an accepted one is bound into the group, and otherwise a proposal waits in the review queue for a person to accept (with an expiry) or reject.
-"""
+#: The most characters the instructions of any tier may hold: below the
+#: smallest cap a client is known to show them whole under.
+INSTRUCTIONS_MAX_CHARS = 3500
 
 
 def build_instructions(tier: str = "pro", role: str = "user") -> str:
-    """Build tier-appropriate MCP instructions.
-
-    Args:
-        tier: User's plan tier. "pro", "organization", or "enterprise"
-              get full instructions including compliance.
-              "developer" (free) gets everything except compliance.
-        role: User's role. "admin" and "superadmin" get full instructions
-              regardless of tier.
-    """
-    if tier in ("pro", "organization", "enterprise") or role in ("admin", "superadmin"):
-        text = _INSTRUCTIONS_BASE + _INSTRUCTIONS_COMPLIANCE + _INSTRUCTIONS_ASYNC
-    else:
-        text = _INSTRUCTIONS_BASE + _INSTRUCTIONS_ASYNC
-    return text.replace(_VERSION_MARKER, _SERVER_VERSION)
+    """The server's instructions, the same for every tier: the version, the
+    start (``get_review_playbook``) and the rules that hold before the guide
+    is read. The platform serves each caller the guide of its tier."""
+    return _INSTRUCTIONS_CORE.replace(_VERSION_MARKER, _SERVER_VERSION)
 
 
-#: The instructions' text a catalog covers: every tier's parts, before the
-#: version is written into them.
-_INSTRUCTION_PARTS = [_INSTRUCTIONS_BASE, _INSTRUCTIONS_COMPLIANCE, _INSTRUCTIONS_ASYNC]
+#: The text a catalog covers: the instructions, before the version is
+#: written into them.
+_INSTRUCTION_PARTS = [_INSTRUCTIONS_CORE]
 
 # Set at the end of this module, once every tool is registered.
 _SERVER_VERSION = ""
@@ -968,16 +643,19 @@ async def generate_threat_model(
     provenance_source_url: str = "",
     model_id: str = "",
 ) -> dict:
-    """Generate a threat model from a feature description: trust
+    """Only for a system no model covers: a change to a modelled system is
+    ``refine_threat_model`` on its model (``get_review_playbook`` without a
+    model lists them).
+
+    Generate a threat model from a feature description: trust
     boundaries, assets (Confidentiality, Integrity, Availability, Usage),
     capability-defined attackers, the control objective matrix and
     assumptions. A multi-step pipeline; progress is reported automatically.
 
-    **Similar models:** where an existing model of the workspace overlaps
-    the description, nothing is generated: ``{"similar_models": [{"id",
-    "title", "reason"}], "suggestion"}``. Refine a candidate with
-    ``refine_threat_model`` (usually right: it keeps controls and history),
-    or retry with ``force=True`` once the operator confirms it is distinct.
+    **Similar models:** where an existing model covers the system,
+    nothing is generated: ``{"similar_models": [{"id", "title", "reason"}],
+    "suggestion"}``. Refine it with ``refine_threat_model``, or retry with
+    ``force=True`` once the operator confirms it is distinct.
 
     **Saved first:** where the platform models what the system does, the
     model is saved holding the description and generated from it later.
@@ -1247,7 +925,10 @@ async def refine_threat_model(
     instruction: str,
     ctx: Context,
 ) -> dict:
-    """Refine an existing threat model based on an instruction.
+    """Refine an existing threat model based on an instruction: the way a
+    change to a system a model covers is described (a feature, a fix, an
+    integration). Find the model first with ``get_review_playbook`` without
+    a model, which lists the workspace's models.
 
     Updates the model's assets, attackers, trust boundaries, and
     control objectives based on the instruction. Creates a new
@@ -7720,11 +7401,22 @@ async def list_proposals(
 
 
 @mcp.tool()
-async def get_review_playbook(server_version: str, model_id: str) -> dict:
-    """How to work this model's review queue, in one read: start here. Read
-    it before deciding anything on the model, and again after a round of
-    work. Read-only on the model; it opens a review run for you (or reuses
-    your open one), which every later write to the model is recorded under.
+async def get_review_playbook(server_version: str, model_id: str = "",
+                              section: str = "") -> dict:
+    """Start every piece of work here.
+
+    **Without ``model_id``**: ``start`` (find the model of the system you
+    are working on; a change to it is ``refine_threat_model``, only an
+    unmodelled system is generated), ``models`` (this workspace's, newest
+    first, each with what it covers), ``procedure``, ``authority`` and
+    ``guide``, the index of the guide's sections. ``section`` returns one
+    section whole: read it before using a flow's tools. Opens no run.
+
+    **With ``model_id``**: how to work that model's review queue, in one
+    read. Read it before deciding anything on the model, and again after a
+    round of work. Read-only on the model; it opens a review run for you
+    (or reuses your open one), which every later write to the model is
+    recorded under.
 
     It returns:
     - ``procedure``: the order of work, the rules, how each kind of
@@ -7748,12 +7440,22 @@ async def get_review_playbook(server_version: str, model_id: str) -> dict:
     person: never retry it.
 
     Args:
-        model_id: ID of the threat model.
+        model_id: ID of the threat model. Empty (default): the playbook
+            before any model, with the guide's index.
+        section: A section of the guide, by its ``section`` name in the
+            index; read without ``model_id``.
 
-    Returns the playbook with ``review_run`` beside it.
+    Returns the playbook with ``review_run`` beside it (with ``model_id``),
+    the playbook before any model with ``guide`` (without), or one section
+    of the guide (with ``section``).
     """
+    if section.strip() and model_id.strip():
+        raise ToolError("section is read without model_id: the guide is the same for "
+                        "every model.")
     try:
         client = _get_client()
+        if not model_id.strip():
+            return await client.get_generic_review_playbook(section=section.strip())
         playbook = await client.get_review_playbook(model_id)
         run = await client.current_review_run(model_id)
         if run:

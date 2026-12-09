@@ -79,45 +79,18 @@ async def test_get_threat_model_includes_objectives_only_when_asked(
 # Every tool the instructions name is a registered tool
 # ------------------------------------------------------------------
 
-_NAMED = (
-    re.compile(r"^\s*(?:-|\d+\.)\s+`([a-z][a-z0-9_]*)`", re.M),  # list heads
-    re.compile(r"`([a-z][a-z0-9_]*)\("),                          # `tool(…)`
-    re.compile(r"`([a-z][a-z0-9_]*)` /"),                         # `a` / `b`
-    re.compile(r"/ `([a-z][a-z0-9_]*)`"),
-)
-
-
-def _named_tools(text: str) -> set[str]:
-    return {m for pattern in _NAMED for m in pattern.findall(text)}
-
-
-#: Names the instructions put where a tool name goes that are not tools: values
-#: and fields listed the same way. Every other name there must be registered.
-NOT_TOOLS = {
-    # reconciliation tiers
-    "certain", "heuristic",
-    # assumption types
-    "external", "non_applicability",
-    # risk reasons and the assessment fields that carry them
-    "coverage_gap", "insufficient_by_design", "risk_reason",
-    "pending_assumption_ids", "expired_assumption_ids",
-    # per-component grade fields
-    "target_sl", "eal", "fips_level",
-    # activity events a composition undo emits
-    "lift_undone", "split_undone",
-}
-
 
 def test_every_tool_the_instructions_name_exists() -> None:
+    """An agent told to call a name the server does not register has no way
+    to do what it was told. (The guide's names are checked on the platform,
+    where the guide lives.)"""
     registered = {t.name for t in asyncio.run(server.mcp.list_tools())}
-    text = server.build_instructions("enterprise", "superadmin")
-    named = _named_tools(text)
-    assert len(named) > 50, "the reader found too few names to be reading the list"
-    missing = sorted(named - registered - NOT_TOOLS)
-    assert not missing, f"the instructions name tools the server does not register: {missing}"
-    stale = sorted(NOT_TOOLS - named)
-    assert not stale, f"NOT_TOOLS lists names the instructions no longer use: {stale}"
-    assert not (NOT_TOOLS & registered), "a registered tool is listed as not a tool"
+    named = set(re.findall(r"`([a-z][a-z0-9_]*)`", server.build_instructions("pro", "user")))
+    tools = {n for n in named if "_" in n and n not in ("model_id", "server_version",
+                                                         "instructions_updated")}
+    assert {"get_review_playbook", "refine_threat_model", "generate_threat_model",
+            "close_review_run"} <= tools
+    assert not sorted(tools - registered), sorted(tools - registered)
 
 
 def test_every_tool_the_readme_lists_exists() -> None:
@@ -138,8 +111,3 @@ def test_every_tool_the_readme_lists_exists() -> None:
         "sound_over_approximation", "by_construction",
     })
     assert not missing, f"the README lists tools the server does not register: {missing}"
-
-
-def test_the_name_reader_refuses_a_tool_that_is_not_there() -> None:
-    text = "- `get_controls` — x\n- `composition_entities` — y\n`restore_entity(entity_type=…)`"
-    assert _named_tools(text) == {"get_controls", "composition_entities", "restore_entity"}

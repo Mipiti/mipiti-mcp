@@ -211,11 +211,6 @@ def test_a_refused_attestation_is_published_as_landing_unattested() -> None:
         doc = _doc(name)
         assert "never a 403" in doc, name
         assert "escalation_id" in doc, name
-    flat = _flat(server.build_instructions("pro", "user"))
-    assert "is not given a 403" in flat
-    for decision in ("seal_attested", "position_attested", "privileges_attested",
-                     "extent_attested"):
-        assert decision in flat, decision
 
 
 def test_no_published_text_says_an_edit_attests_whoever_makes_it() -> None:
@@ -231,7 +226,6 @@ def test_no_published_text_says_an_edit_attests_whoever_makes_it() -> None:
 def test_the_grounding_gaps_are_published_with_their_acts() -> None:
     doc = _doc("get_threat_model")
     assert "grounding_gaps" in doc and "mcp_tool" in doc and "fields" in doc
-    assert "include_inventory_completeness" in _flat(server.build_instructions("pro", "user"))
 
 
 def test_the_start_names_three_values_wherever_it_is_explained() -> None:
@@ -240,7 +234,6 @@ def test_the_start_names_three_values_wherever_it_is_explained() -> None:
     for name in ("start_control_build", "get_control_generation_status",
                  "generate_threat_model", "regenerate_controls"):
         assert "scope_revision" in _doc(name), name
-    assert "scope_revision" in _flat(server.build_instructions("pro", "user"))
 
 
 def test_the_status_tool_names_every_state_of_the_diagnosis() -> None:

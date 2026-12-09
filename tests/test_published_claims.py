@@ -16,7 +16,8 @@ from mipiti_mcp.assertion_types import describe_types
 
 def _tool_texts() -> dict:
     """Every published text an agent can read: the instructions and each
-    tool's name plus the description its client renders."""
+    tool's name plus the description its client renders. (The guide the
+    playbook serves is the platform's, held to the same claims there.)"""
     import asyncio
 
     texts = {"<instructions>": server.build_instructions("pro", "user")}
@@ -53,23 +54,6 @@ def test_an_import_is_published_as_arriving_unverified() -> None:
     assert "UNVERIFIED" in doc or "unverified" in doc
     assert "not credited" in doc or "never credited" in doc
     assert "running" in doc and "verification" in doc
-
-
-def test_the_archive_export_says_whose_record_its_verdicts_are() -> None:
-    """The archive carries the origin's verdicts so a third party can check
-    what was claimed. Read without that sentence, the same list reads as a
-    promise that the verdicts travel to whoever imports it."""
-    text = _tool_texts()["export_report"] + "\n" + server.build_instructions("pro", "user")
-    flat = _flat(text)
-    assert "the origin's record" in flat
-    assert "import_threat_model_archive" in flat
-
-
-def test_the_instructions_state_the_state_a_restored_model_arrives_in() -> None:
-    flat = _flat(server.build_instructions("pro", "user"))
-    start = flat.index("`import_threat_model_archive`")
-    bullet = flat[start:start + 700]
-    assert "unverified" in bullet.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -113,8 +97,6 @@ def test_required_evidence_is_published_conditionally() -> None:
         assert "where the order names a required class" in doc.lower() or (
             "where it names a required class" in doc.lower()
         ), name
-    flat = _flat(server.build_instructions("pro", "user"))
-    assert "where the order names a required class" in flat.lower()
 
 
 def test_behavioral_is_published_only_as_a_compatibility_field() -> None:
@@ -125,31 +107,6 @@ def test_behavioral_is_published_only_as_a_compatibility_field() -> None:
     assert "compatibility" in doc
     assert 'equals ``soundness' not in doc
     assert 'soundness ==' not in doc
-
-
-# ---------------------------------------------------------------------------
-# The credit path for a for-all clause is what the platform offers.
-# ---------------------------------------------------------------------------
-
-def test_the_for_all_credit_path_is_stated_as_what_the_catalogue_returns() -> None:
-    """Naming two types unconditionally reads as 'these are always available'.
-    The classes are the rule; which types carry them is a read."""
-    flat = _flat(server.build_instructions("pro", "user"))
-    start = flat.index("A for-all clause needs a sound witness")
-    section = flat[start:start + 2600]
-    assert "get_assertion_types" in section
-    assert "sound_types" in section
-
-
-def test_the_for_all_rule_names_an_act_when_no_sound_type_is_offered() -> None:
-    """An obligation stated with nothing that discharges it reads as 'find
-    the right type', and the loop never terminates. The exits that exist are
-    named beside the rule."""
-    flat = _flat(server.build_instructions("pro", "user"))
-    start = flat.index("A for-all clause needs a sound witness")
-    section = flat[start:start + 2600]
-    assert "risk acceptance" in section
-    assert "not-applicable" in section or "not applicable" in section
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +158,6 @@ def test_the_refusal_messages_do_not_describe_a_derived_extent() -> None:
     source = inspect.getsource(server)
     assert "the reach the model derives" not in source
     assert "Factors and extents are generated" not in source
-
-
-def test_the_attested_effect_is_what_the_instructions_publish() -> None:
-    flat = _flat(server.build_instructions("pro", "user"))
-    assert "an attested `whole` makes the objectives" in flat.lower()
 
 
 # ---------------------------------------------------------------------------
