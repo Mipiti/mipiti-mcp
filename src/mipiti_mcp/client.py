@@ -193,11 +193,20 @@ def _seg(value: Any) -> str:
 
 
 def _answered_as_job(resp: httpx.Response) -> bool:
-    """Whether the API answered a write as a job (202 and
-    ``Preference-Applied: respond-async``). A 202 without the header is a
-    route's own answer, read as it always was."""
-    return (resp.status_code == 202
-            and RESPOND_ASYNC in resp.headers.get(APPLIED_HEADER, "").lower())
+    """Whether the API answered a write as a job: 202 with
+    ``Preference-Applied: respond-async``, or the same said in the body
+    (``"preference_applied": "respond-async"``), which a replay of the answer
+    to a repeated request carries though it carries no other header. A 202
+    saying neither is a route's own answer, read as it always was."""
+    if resp.status_code != 202:
+        return False
+    if RESPOND_ASYNC in resp.headers.get(APPLIED_HEADER, "").lower():
+        return True
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("preference_applied") == RESPOND_ASYNC
 
 
 def forget_runs() -> None:

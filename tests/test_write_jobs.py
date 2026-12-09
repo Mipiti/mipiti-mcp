@@ -93,6 +93,20 @@ async def test_a_202_without_the_applied_preference_is_the_routes_own_answer(cli
 
 
 @respx.mock
+async def test_a_replayed_job_answer_is_known_by_its_body(client, monkeypatch) -> None:
+    """A repeated request's kept answer is replayed with no header but its
+    content type: the body says it is a job."""
+    monkeypatch.setattr(client_mod.asyncio, "sleep", _instant)
+    respx.post(ANSWERS).mock(return_value=httpx.Response(
+        202, json={"job_id": "j1", "preference_applied": "respond-async"},
+        headers={"x-idempotency-replay": "true"}))
+    respx.get(OPERATION).mock(return_value=httpx.Response(
+        200, json={"status": "completed", "result": {"model_version": 9}}))
+    assert await client.answer_behavioural_questions(
+        "m1", [{"question_id": "q"}]) == {"model_version": 9}
+
+
+@respx.mock
 async def test_an_installed_waiter_is_the_one_used(client) -> None:
     seen = []
 
