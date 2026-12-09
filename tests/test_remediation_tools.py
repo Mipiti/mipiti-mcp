@@ -8,10 +8,7 @@ import respx
 from fastmcp.exceptions import ToolError
 
 from mipiti_mcp.client import MipitiClient
-from mipiti_mcp.server import (
-    build_instructions,
-    remediate_finding,
-)
+from mipiti_mcp.server import remediate_finding
 
 
 # ------------------------------------------------------------------
@@ -184,46 +181,3 @@ async def test_client_apply_uses_post_with_justification_body(mock_env: None) ->
     assert sent.headers.get("Idempotency-Key"), "mutating call must carry Idempotency-Key"
     assert data["job_id"] == "job-rem"
     await client.close()
-
-
-# ------------------------------------------------------------------
-# Instructions block presence
-# ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "tier,role",
-    [
-        ("pro", "user"),
-        ("organization", "user"),
-        ("enterprise", "user"),
-        ("developer", "admin"),
-        ("developer", "superadmin"),
-        ("developer", "user"),
-    ],
-)
-def test_remediation_section_present_for_every_tier(tier: str, role: str) -> None:
-    """The remediation guidance lives in _INSTRUCTIONS_BASE so every
-    tier/role combo (including the developer free tier that excludes
-    compliance) gets it. Mirrors the constraint-flow visibility
-    decision — structural-drift findings can fire for any tier and the
-    preview-then-apply norm must travel with the tools."""
-    text = build_instructions(tier=tier, role=role)
-    assert "## Remediating findings (structural drift)" in text
-    assert "remediate_finding" in text
-    assert "Never apply remediation without preview" in text
-
-
-def test_remediation_section_describes_preview_then_apply_flow() -> None:
-    """The four-step flow must be discoverable inside the section
-    itself (not buried in a tool docstring), so reading instructions
-    alone tells the agent the norm."""
-    text = build_instructions("pro", "user")
-    section_start = text.index("## Remediating findings (structural drift)")
-    section_end = text.index("## Project setup", section_start)
-    section = text[section_start:section_end]
-
-    assert "remediate_finding(finding_id)" in section
-    assert "SHOW THE OPERATOR THE DIFF" in section
-    assert "one-line rationale" in section
-    assert "remediate_finding(finding_id, apply=True, justification=" in section

@@ -403,7 +403,3 @@ def test_the_inventory_tools_are_published_with_their_rules() -> None:
         assert code in " ".join(tools["decide_inventory_pair"].split()), code
     assert "``inadmissible_tag``" in tools["declare_inventory_tags"]
     assert "its own request" in " ".join(tools["request_inventory_checks"].split())
-    instructions = server.build_instructions("pro", "user")
-    for name in ("get_inventory_judgements", "request_inventory_checks",
-                 "decide_inventory_pair", "declare_inventory_tags"):
-        assert f"`{name}`" in instructions, name

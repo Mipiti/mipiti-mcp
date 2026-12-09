@@ -789,10 +789,6 @@ async def test_a_contents_answer_and_its_dismissal_are_forwarded_unchanged() -> 
 def test_the_contents_form_is_published() -> None:
     tool = _descriptions()["answer_behavioural_questions"]
     assert "A contents id not offered" in tool
-    instructions = build_instructions("pro", "user")
-    for term in ("`zone_contents`", '`structured: {"elements": [...]}`',
-                 "422 `structured_malformed`", "`unknown` is refused"):
-        assert term in instructions, term
 
 
 @pytest.mark.asyncio
@@ -812,10 +808,6 @@ def test_the_published_text_names_the_new_forms_and_the_refusal() -> None:
     for term in ("new_zones", "new_actors", "id_in_use", "extraction_running"):
         assert f"``{term}``" in text, term
     assert "dropped_elements" in _descriptions()["get_behavioural_model"]
-    instructions = build_instructions("pro", "owner")
-    for term in ("new_zones", "new_actors", "extraction.dropped_elements",
-                 "extraction_running"):
-        assert f"`{term}`" in instructions, term
 
 
 @pytest.mark.asyncio
@@ -1015,7 +1007,6 @@ def test_the_removal_tool_is_published_with_its_rules() -> None:
                  "``edit_behavioural_element`` withdraws the removal", "a judgment",
                  "``escalation_id``", "never to clear a question"):
         assert word in tools["remove_behavioural_element"], word
-    assert "`remove_behavioural_element`" in server.build_instructions("pro", "user")
 
 
 @pytest.mark.asyncio
@@ -1178,7 +1169,6 @@ async def test_the_answers_view_sends_its_page(mock_env: None) -> None:
 def test_the_published_text_offers_the_answers_view() -> None:
     text = _descriptions()["get_behavioural_model"]
     assert 'view="answers"' in text and "standing_total" in text
-    assert 'view="answers"' in build_instructions()
 
 
 @pytest.mark.asyncio
@@ -1795,9 +1785,6 @@ def test_the_check_is_estimated_and_relayed_first() -> None:
     text = _descriptions()["request_model_check"]
     assert "confirm_estimate" in text and "RELAYED TO THE PERSON" in text
     assert "Never confirm on your own" in text
-    instructions = build_instructions("pro", "user")
-    assert "RELAY THE ESTIMATE AND ITS NOTICES TO THE PERSON" in instructions
-    assert "`manage_model_check`" in instructions
 
 
 def test_a_stopped_generation_says_how_it_resumes() -> None:
@@ -1806,12 +1793,6 @@ def test_a_stopped_generation_says_how_it_resumes() -> None:
     assert "generation_ready" in text
     assert "``generate_from_behavioural_model``" in text
     assert "Deprecated" in text and "``resume_takes_no_description``" in text
-    instructions = build_instructions("developer", "user")
-    assert "needs_answers" in instructions
-    for term in ("generate_from_behavioural_model", "resume_takes_no_description",
-                 "dry_run=true", 'view="status", wait_seconds=50', "next_offset"):
-        assert term in instructions, term
-    assert "call `generate_threat_model` again" not in instructions
 
 
 def test_the_resume_tool_says_what_it_takes_and_how_it_is_refused() -> None:
@@ -1861,14 +1842,6 @@ def test_the_second_reading_is_estimated_and_relayed_first() -> None:
 
 def test_threats_are_relayed_with_their_default_questions() -> None:
     assert "default questions" in _descriptions()["get_behavioural_threats"]
-    text = build_instructions("pro", "user")
-    assert "relay a possible threat to the person together with its default questions" in text
-
-
-def test_instructions_route_open_questions_to_the_review_queue() -> None:
-    text = build_instructions("developer", "user")
-    assert "Open behavioural questions appear on `get_review_queue`" in text
-    assert "never confirm on your own" in text
 
 
 def test_review_queue_names_the_new_item_types() -> None:
@@ -2091,12 +2064,6 @@ def test_the_attacker_closure_is_published() -> None:
     assert "``dismissed_already``" in _descriptions()["dismiss_proposed_attacker"]
     assert "``privileges_from_holdings``" in " ".join(
         _descriptions()["edit_attacker"].split())
-    instructions = build_instructions("pro", "user")
-    for name in ("get_behavioural_attackers", "answer_attacker_credentials",
-                 "add_proposed_attacker", "dismiss_proposed_attacker",
-                 "split_grouped_attacker", "keep_attacker_whole",
-                 "privileges_from_holdings"):
-        assert f"`{name}`" in instructions, name
     assert "``ambiguous_proposal``" in _descriptions()["add_proposed_attacker"]
     for term in ("``review_stale``", "``split_not_offered``"):
         assert term in _descriptions()["split_grouped_attacker"], term
@@ -2104,15 +2071,12 @@ def test_the_attacker_closure_is_published() -> None:
 
 def test_the_answer_shape_an_offer_names_is_published() -> None:
     """Every structured offer names the shape of its answer (``answer``), and
-    a misnamed key is refused naming it: the tool and the instructions say
-    so, with the shape of a covered question's answer."""
+    a misnamed key is refused naming it: the tool says so, with the shape of
+    a covered question's answer (the guide says it too, on the platform)."""
     tool = _descriptions()["answer_behavioural_questions"]
     assert "``answer`` is the shape to send" in tool
     assert '``{"describes": [...]}``' in tool
     assert "naming the shape" in tool
-    instructions = build_instructions("pro", "user")
-    assert "its `answer` is the shape to send" in instructions
-    assert '`{"describes": [...]}`' in instructions
 
 
 # ------------------------------------------------------------------
@@ -2218,8 +2182,7 @@ def test_the_instructions_say_describe_dont_quote_and_cite_by_digest() -> None:
     """Agents are told to answer in their own words, never pasting code, and
     to cite only path, lines and digest; no example shows a cite with text."""
     instructions = build_instructions("pro", "user")
-    assert "Answer in your own words, describing what the system does; never paste code" \
-        in instructions
+    assert "never paste code into an answer" in instructions
     assert "only as `{path, lines, digest}`" in instructions
     for name in ("answer_behavioural_questions", "reconfirm_behavioural_answer"):
         doc = _descriptions()[name]

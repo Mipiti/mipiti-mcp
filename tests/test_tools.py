@@ -6003,8 +6003,6 @@ class TestJudgeObjectives:
             getattr(get_control_generation_status, "fn", None), "__doc__", "") or ""
         assert "judging" in doc and "judge_objectives" in doc
         assert "still being judged" not in doc
-        text = server.build_instructions("pro", "user")
-        assert "judge_objectives" in text and "`judging`" in text
 
 
 class TestApplyControlChangeset:

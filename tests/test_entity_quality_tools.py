@@ -216,8 +216,3 @@ def test_the_tools_are_published_with_their_rules() -> None:
     # entity as unchecked meanwhile, never as keeping its verdict.
     assert "stands until" not in tools["answer_entity_question"]
     assert "``quality``" in tools["get_entity"]
-    instructions = server.build_instructions("pro", "user")
-    for name in ("apply_entity_proposals", "answer_entity_question", "settle_entity_rating"):
-        assert f"`{name}`" in instructions, name
-    assert "`proposal_hash`" in instructions and "`stale_only`" in instructions
-    assert "paid by whoever answers" in instructions

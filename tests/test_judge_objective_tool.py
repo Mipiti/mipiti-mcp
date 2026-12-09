@@ -26,7 +26,7 @@ import respx
 from fastmcp.exceptions import ToolError
 
 from mipiti_mcp.client import MipitiClient
-from mipiti_mcp.server import build_instructions, judge_objective
+from mipiti_mcp.server import judge_objective
 
 _QUEUED = {
     "model_id": "tm-001",
@@ -188,33 +188,15 @@ async def test_an_unexpected_failure_raises(mock_env: None) -> None:
 # ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tier", ["pro", "organization", "enterprise", "developer"])
-def test_the_reason_routes_to_this_tool_on_every_tier(tier: str) -> None:
-    """``awaiting_judgement`` is the reason this tool answers. An agent that
-    meets the reason and is not sent here generates controls instead, which
-    cannot move the objective — the remedy is unreachable in practice even
-    though the tool exists."""
-    text = build_instructions(tier, "user")
-    assert "awaiting_judgement" in text
-    assert "judge_objective" in text
-    routing = text.split("`awaiting_judgement` →", 1)
-    assert len(routing) == 2, "awaiting_judgement has no action routing"
-    assert "judge_objective" in routing[1][:400]
-
-
 def test_the_text_does_not_promise_a_repair() -> None:
-    """The judgement can return insufficient. Said plainly in both the tool's
-    own description and the routing paragraph, because an agent reads whichever
-    one its client renders."""
+    """The judgement can return insufficient, said plainly in the tool's own
+    description (the guide's routing paragraph says it too, on the
+    platform)."""
     import inspect
-
-    from mipiti_mcp import server
 
     doc = inspect.getdoc(judge_objective) or ""
     assert "insufficient" in doc
     assert "not a repair" in doc.lower()
-    assert "insufficient" in server.build_instructions("pro", "user").split(
-        "`awaiting_judgement` →", 1)[1][:600]
 
 
 def test_the_cheaper_scope_is_stated_against_the_sweep() -> None:

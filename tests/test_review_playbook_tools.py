@@ -77,6 +77,49 @@ def test_the_instructions_send_an_agent_to_the_playbook():
 
 
 @pytest.mark.asyncio
+async def test_the_playbook_before_a_model_is_the_platform_s_and_opens_no_run():
+    """Without a model the tool answers what the platform serves (its
+    playbook before any model, with the guide's index), and opens no run."""
+    served = {"start": ["find the model"], "models": [{"model_id": "m1"}],
+              "guide": [{"section": "when_to_use"}]}
+    fake = AsyncMock()
+    fake.get_generic_review_playbook = AsyncMock(return_value=served)
+    with patch("mipiti_mcp.server._get_client", return_value=fake):
+        out = await server.get_review_playbook(server_version="0")
+    assert out == served
+    fake.get_generic_review_playbook.assert_awaited_once_with(section="")
+    fake.open_review_run.assert_not_called()
+    fake.get_review_playbook.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_section_is_asked_of_the_platform():
+    fake = AsyncMock()
+    fake.get_generic_review_playbook = AsyncMock(
+        return_value={"section": "behavioural_model", "title": "Behavioural model", "text": "…"})
+    with patch("mipiti_mcp.server._get_client", return_value=fake):
+        out = await server.get_review_playbook(server_version="0", section=" behavioural_model ")
+    assert out["section"] == "behavioural_model"
+    fake.get_generic_review_playbook.assert_awaited_once_with(section="behavioural_model")
+    with pytest.raises(ToolError, match="read without model_id"):
+        await server.get_review_playbook(server_version="0", model_id="m1",
+                                         section="behavioural_model")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_client_sends_the_section_as_a_query(mock_env: None):
+    route = respx.get(f"{API}/api/review-playbook").mock(
+        return_value=httpx.Response(200, json={"section": "compliance"}))
+    client = MipitiClient()
+    await client.get_generic_review_playbook(section="compliance")
+    assert route.calls.last.request.url.params["section"] == "compliance"
+    await client.get_generic_review_playbook()
+    assert "section" not in route.calls.last.request.url.params
+    await client.close()
+
+
+@pytest.mark.asyncio
 async def test_a_judgment_tool_binds_its_evidence_for_the_call():
     cited = [{"kind": "code", "path": "src/auth.py", "lines": "40-52"}]
     seen = {}

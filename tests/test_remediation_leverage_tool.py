@@ -8,7 +8,7 @@ import respx
 from fastmcp.exceptions import ToolError
 
 from mipiti_mcp.client import MipitiClient
-from mipiti_mcp.server import build_instructions, get_remediation_leverage
+from mipiti_mcp.server import get_remediation_leverage
 
 
 _PLAN = {
@@ -101,23 +101,3 @@ async def test_client_uses_get_on_remediation_path(mock_env: None) -> None:
     assert [s["control_id"] for s in data["greedy_plan"]] == ["CTRL-01", "CTRL-07"]
     await client.close()
 
-
-# ------------------------------------------------------------------
-# Instructions catalog presence
-# ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "tier,role",
-    [
-        ("pro", "user"),
-        ("organization", "user"),
-        ("enterprise", "user"),
-        ("developer", "user"),
-    ],
-)
-def test_remediation_leverage_listed_in_instructions(tier: str, role: str) -> None:
-    """The tool is discoverable in the instructions catalog across
-    tiers/roles so the agent knows to reach for it when prioritizing."""
-    text = build_instructions(tier=tier, role=role)
-    assert "get_remediation_leverage" in text

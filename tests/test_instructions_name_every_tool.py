@@ -1,21 +1,34 @@
-"""Every tool is named in the server instructions.
+"""The instructions fit a client, and send the agent to the playbook.
 
-An agent plans from the instructions first: a tool they never name is found
-only by an agent already reading the catalogue for it, and a flow that needs
-it (a pair to decide, a queue row to work) goes unworked. So every tool is
-named in the instructions, in backticks, where its flow is described. The
-fullest instructions are read (a tier that leaves out the compliance section
-leaves out its tools with it).
+A client shows a server's instructions only up to a size of its own, so they
+stay under ``INSTRUCTIONS_MAX_CHARS`` for every tier and role, and they send
+the agent to ``get_review_playbook``, from which the platform serves the guide
+to every tool. That every tool is named in the guide is checked where the
+guide lives, on the platform.
 """
 
-from mipiti_mcp import catalog, server
+import pytest
+
+from mipiti_mcp import server
+
+TIERS = [("pro", "user"), ("organization", "user"), ("enterprise", "superadmin"),
+         ("developer", "user"), ("developer", "admin")]
 
 
-def test_every_tool_is_named_in_the_instructions() -> None:
-    names = {t.name for t in catalog._list_tools(server.mcp)}
-    assert len(names) > 100, "the reader found too few tools to be reading the catalogue"
-    text = server.build_instructions("enterprise", "superadmin")
-    missing = sorted(n for n in names if f"`{n}`" not in text)
-    assert not missing, (
-        f"tools the server instructions never name: {missing}. Name each where its flow "
-        "is described, so an agent planning from the instructions finds it.")
+@pytest.mark.parametrize("tier,role", TIERS)
+def test_the_instructions_fit_a_client_and_send_the_agent_to_the_playbook(tier, role):
+    text = server.build_instructions(tier, role)
+    assert len(text) <= server.INSTRUCTIONS_MAX_CHARS, (
+        f"the instructions are {len(text)} characters: a client may cut them past its "
+        f"cap. Keep them under {server.INSTRUCTIONS_MAX_CHARS}; guidance beyond what an "
+        "agent needs before its first call belongs in the platform's guide.")
+    assert "`get_review_playbook`" in text and "`refine_threat_model`" in text
+    assert "never paste code into an answer" in text
+    assert "only as `{path, lines, digest}`" in text
+
+
+def test_the_package_carries_no_guide():
+    """The guide to the tools is the platform's; the package keeps only the
+    instructions and the tool descriptions."""
+    assert not hasattr(server, "build_guide")
+    assert server._INSTRUCTION_PARTS == [server._INSTRUCTIONS_CORE]

@@ -10,6 +10,10 @@ description: Work a Mipiti threat model's review queue (proposals, behavioural q
 The procedure lives on the server, so this skill never goes stale: read it
 there every time.
 
+0. Not sure which model? Call `get_review_playbook` without a model: it
+   lists the workspace's models, says how to find the one for the system
+   you are working on (a change to a modelled system refines its model), and
+   indexes the guide to every tool (`section` returns one section).
 1. Call `get_review_playbook` with the model's id before deciding anything.
    It returns the procedure for each kind of item, the model's open items,
    what you may decide under the workspace's delegation policy, the paid acts

@@ -89,7 +89,8 @@ def _tools() -> dict:
 
 def _tool_texts() -> dict:
     """Every published text an agent can read: the instructions and each
-    tool's name plus the description its client renders."""
+    tool's name plus the description its client renders. (The guide the
+    playbook serves is the platform's, checked there.)"""
     texts = {"<instructions>": server.build_instructions("pro", "user")}
     for name, tool in _tools().items():
         fn = getattr(tool, "fn", None)
