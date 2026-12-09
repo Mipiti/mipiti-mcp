@@ -2246,11 +2246,13 @@ async def test_the_hosted_server_reads_no_files_and_asks_for_the_digest(
     route = respx.post(BASE + "/answers").mock(return_value=httpx.Response(200, json={}))
     token = server._request_client.set(MipitiClient())
     try:
-        with pytest.raises(ToolError, match="mipiti-verify cite src/auth.py:3-5"):
+        with pytest.raises(ToolError, match="uvx mipiti-verify cite src/auth.py:3-5") as refused:
             await server.answer_behavioural_questions(
                 server_version="x", model_id="tm-1",
                 answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
                                      "cites": [{"path": "src/auth.py", "lines": "3-5"}]}]))
+        message = str(refused.value)
+        assert "no install needed" in message and "SHA-256 of the cited lines" in message
         assert route.call_count == 0
         given = [{"path": "src/auth.py", "lines": "3-5", "digest": CITED_DIGEST}]
         await server.answer_behavioural_questions(
