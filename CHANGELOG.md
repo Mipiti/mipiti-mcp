@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.122.2] - 2026-12-09
+
+### Fixed
+
+- On the hosted server, a code cite without a digest now says how to compute it without installing anything (`uvx mipiti-verify cite`) and what the digest is. (#435)
+
 ## [0.122.1] - 2026-12-09
 
 ### Fixed
