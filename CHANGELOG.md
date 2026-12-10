@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.122.3] - 2026-12-10
+
+### Changed
+
+- `get_behavioural_duplicates` and `decide_behavioural_duplicate` document duplicate stores: the `collection` field, the `element` kind, and the `merge_refused` refusal of a store merge. (#437)
+
 ## [0.122.2] - 2026-12-09
 
 ### Fixed
