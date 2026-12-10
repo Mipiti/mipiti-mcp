@@ -8902,17 +8902,21 @@ async def decline_behavioural_proposal(
 
 @mcp.tool()
 async def get_behavioural_duplicates(server_version: str, model_id: str) -> dict:
-    """Read the pairs of actions a model's behavioural model offers as
-    possible duplicates. Read-only; no side effects.
+    """Read the pairs of actions or stores a model's behavioural model offers
+    as possible duplicates. Read-only; no side effects.
 
     ``exact``: two actions stating the same behaviour under other names.
     ``footprint``: two actions taken by the same classes that change the
     same fields and send on the same channels but differ in some detail;
-    only the owner can say whether they are one behaviour. A pair decided
-    different is not offered again while neither action changes.
+    only the owner can say whether they are one behaviour. ``element``: two
+    state elements in the same zone, every field of ``duplicate`` held by
+    ``kept`` with the same type; they are one store where the code keeps one
+    table, record or variable that both name. A pair decided different is
+    not offered again while neither changes.
 
     Returns ``{model_id, model_version, duplicates}``, each duplicate
-    ``{kept, duplicate, kind, model_version}``; decide one with
+    ``{kept, duplicate, kind, collection, model_version}`` (``collection``
+    ``actions`` or ``state_elements``); decide one with
     ``decide_behavioural_duplicate``.
 
     Args:
@@ -8941,8 +8945,11 @@ async def decide_behavioural_duplicate(
     ``same: true`` merges: ``duplicate`` is dropped, every answer it held is
     held by ``kept``, and nothing is recorded as missing from the system, so
     later readings keep what it stated. Merge only where the source shows
-    the two are one behaviour. Merging is a person's decision: a program is
-    refused with 403 and an ``escalation_id``, parked for a person.
+    the two are one behaviour, or for two stores, one store. Merging two
+    stores also makes everything reading or writing ``duplicate`` read or
+    write ``kept``, all of it or none. Merging is a person's decision: a
+    program is refused with 403 and an ``escalation_id``, parked for a
+    person.
 
     ``same: false`` records the two as different: the pair is not offered
     again while neither changes. A program's decision is a judgment, refused
@@ -8950,8 +8957,11 @@ async def decide_behavioural_duplicate(
 
     On a 403, do not retry: report the ``escalation_id`` and poll
     ``list_proposals``. 409 ``review_stale`` means the version moved: read
-    the duplicates again. 409 ``referenced``: something names the
-    duplicate; edit it first. 404 ``duplicate_not_offered``. The 409 and
+    the duplicates again. 409 ``referenced``: something names the duplicate
+    action; edit it first. 409 ``merge_refused``: merging two stores would
+    leave changes that do not land (two actions stating one behaviour, most
+    often), each named; decide those first. 404 ``duplicate_not_offered``.
+    The 409 and
     404 come back as data, ``{decided: false, http_status, code, message}``.
 
     Returns ``{model_id, model_version, merged | distinct, kept, duplicate,
@@ -8959,8 +8969,8 @@ async def decide_behavioural_duplicate(
 
     Args:
         model_id: ID of the threat model.
-        kept: The action kept, as the pair names it.
-        duplicate: The action merged into it, or kept apart.
+        kept: The action or store kept, as the pair names it.
+        duplicate: The action or store merged into it, or kept apart.
         same: Whether the two are one behaviour.
         model_version: The version the pair was read on.
         note: Why, recorded with the decision.
