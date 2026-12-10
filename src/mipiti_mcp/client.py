@@ -3873,8 +3873,8 @@ class MipitiClient:
     async def get_behavioural_duplicates(self, model_id: str) -> dict:
         """GET /api/models/{model_id}/behavioural-model/duplicates.
 
-        Read-only. The pairs of actions offered as possible duplicates, each
-        ``{kept, duplicate, kind, model_version}``.
+        Read-only. The pairs of actions or stores offered as possible
+        duplicates, each ``{kept, duplicate, kind, collection, model_version}``.
         """
         return await self._get(self._behavioural(model_id, "/duplicates"))
 
