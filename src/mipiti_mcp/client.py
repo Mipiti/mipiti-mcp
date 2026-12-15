@@ -1096,6 +1096,7 @@ class MipitiClient:
         scope_revision: str | None = None,
         objective_ids: list[str] | None = None,
         strengthen: bool = False,
+        accept_provisional_scope: bool = False,
     ) -> dict:
         """POST /api/models/{model_id}/controls/build.
 
@@ -1107,7 +1108,8 @@ class MipitiClient:
         proposal would build. Each is sent only when given. ``strengthen``
         (sent only when true) builds and strengthens in one start: the
         estimate is the combined one, its strengthening part the cap the build
-        never passes.
+        never passes. ``accept_provisional_scope`` (sent only when true)
+        starts a build its review refuses with 409 ``confirm_first``.
 
         A refusal is an answer, not an error: 400 (an objective named that the
         proposal would not build, or a build started whole), 404 (nothing
@@ -1126,6 +1128,8 @@ class MipitiClient:
             body["objective_ids"] = [str(i) for i in objective_ids]
         if strengthen:
             body["strengthen"] = True
+        if accept_provisional_scope:
+            body["accept_provisional_scope"] = True
         resp = await self._request_with_idempotency(
             "POST", f"/api/models/{_seg(model_id)}/controls/build", json=body)
         if resp.status_code in (400, 402, 404, 409):
@@ -3961,15 +3965,21 @@ class MipitiClient:
 
     async def answer_attacker_credentials(
         self, model_id: str, attacker_id: str, credential_classes: list[str],
+        zones: list[str] | None = None,
     ) -> dict:
         """PUT /api/models/{model_id}/behavioural-model/attackers/{attacker_id}/credentials.
 
         Says which credential classes the attacker holds (none: it holds no
-        credential). Creates a model version.
+        credential). ``zones``, sent only when given, says the zones it
+        stands in, replacing those it stated (an empty list clears them).
+        Creates a model version.
         """
+        body: dict[str, Any] = {"credential_classes": list(credential_classes)}
+        if zones is not None:
+            body["zones"] = list(zones)
         return await self._put(
             self._behavioural(model_id, f"/attackers/{_seg(attacker_id)}/credentials"),
-            {"credential_classes": list(credential_classes)},
+            body,
         )
 
     async def add_proposed_attacker(

@@ -24,7 +24,9 @@ there every time.
 3. Pass `evidence` on every judgment: the file and lines, the URL and lines,
    or the quoted sentence and its source that the decision rests on. Without
    evidence, decide nothing.
-4. A refused judgment is parked for a person: report it and never retry it.
+4. A judgment refused for missing evidence parks nothing: send it again with
+   evidence. Any other refused judgment is parked for a person: report it and
+   never retry it.
    A call that ended without its result is read back before it is repeated.
 5. A paid act (an extraction, a regeneration, a check, a build, a judgement
    of objectives) runs only with the person's agreement to its estimate, or within the

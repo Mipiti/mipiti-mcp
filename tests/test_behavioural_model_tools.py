@@ -1883,6 +1883,10 @@ async def test_the_attacker_closure_reaches_its_routes(mock_env: None) -> None:
     assert _body(creds) == {"credential_classes": ["tenant_user"]}
     await client.answer_attacker_credentials("tm-1", "T3", [])
     assert _body(creds) == {"credential_classes": []}
+    await client.answer_attacker_credentials("tm-1", "T3", ["db_reader"], zones=["db"])
+    assert _body(creds) == {"credential_classes": ["db_reader"], "zones": ["db"]}
+    await client.answer_attacker_credentials("tm-1", "T3", ["db_reader"], zones=[])
+    assert _body(creds) == {"credential_classes": ["db_reader"], "zones": []}
     add = respx.post(BASE + "/attackers/proposals/add").mock(return_value=ok)
     await client.add_proposed_attacker("tm-1", ["db_reader"])
     assert _body(add) == {"credential_classes": ["db_reader"]}
@@ -1904,6 +1908,11 @@ async def test_the_attacker_tools_split_the_classes_and_forward_them() -> None:
             credential_classes=" tenant_user, ,admin ")
         await server.answer_attacker_credentials(
             server_version="0", model_id="tm-1", attacker_id="T4")
+        await server.answer_attacker_credentials(
+            server_version="0", model_id="tm-1", attacker_id="T5",
+            credential_classes="db_reader", zones=" db, ops ")
+        await server.answer_attacker_credentials(
+            server_version="0", model_id="tm-1", attacker_id="T5", zones="")
         out = await server.add_proposed_attacker(
             server_version="0", model_id="tm-1", credential_classes="db_reader")
         await server.dismiss_proposed_attacker(
@@ -1913,6 +1922,12 @@ async def test_the_attacker_tools_split_the_classes_and_forward_them() -> None:
     assert client.answer_attacker_credentials.await_args_list[0].args == (
         "tm-1", "T3", ["tenant_user", "admin"])
     assert client.answer_attacker_credentials.await_args_list[1].args == ("tm-1", "T4", [])
+    # Zones are forwarded only when given; an empty string clears them.
+    calls = client.answer_attacker_credentials.await_args_list
+    assert calls[1].kwargs == {"zones": None}
+    assert calls[2].args == ("tm-1", "T5", ["db_reader"])
+    assert calls[2].kwargs == {"zones": ["db", "ops"]}
+    assert calls[3].kwargs == {"zones": []}
     client.add_proposed_attacker.assert_awaited_once_with("tm-1", ["db_reader"])
     client.dismiss_proposed_attacker.assert_awaited_once_with(
         "tm-1", ["db_reader"], "Not deployed.")

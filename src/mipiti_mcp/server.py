@@ -80,7 +80,7 @@ Every tool call must include `server_version` set to `""" + _VERSION_MARKER + ""
 
 - Mipiti holds no source code: never send code text in any call. Describe behaviour in your own words; never paste code into an answer. Cite code only as `{path, lines, digest}`, the digest computed where the code is.
 - A paid act returns its estimate first. Relay it, and confirm only with the person's agreement or within the workspace's spending allowance; never confirm on your own.
-- Pass `evidence` (where it was shown) on every judgment. A refused judgment is parked for a person: never retry it.
+- Pass `evidence` (where it was shown) on every judgment. A judgment refused for missing evidence parks nothing: send it again with evidence. Any other refused judgment is parked for a person: never retry it.
 - A call that ended without its result: read the state before repeating it.
 """
 
@@ -1849,6 +1849,7 @@ async def start_control_build(
     scope_revision: Optional[str] = None,
     objective_ids: str = "",
     strengthen: bool = False,
+    accept_provisional_scope: bool = False,
 ) -> dict:
     """Start the model's proposed control build, or part of it. Mutating
     only with ``confirm_estimate=True``; consumes credits then.
@@ -1876,12 +1877,17 @@ async def start_control_build(
     build never passes; it strengthens its finished draft within it and
     publishes once. Show the user both parts before confirming.
 
+    ``proposal.confirm_first`` set: confirming the behavioural model may
+    take objectives out of scope, so confirm it first. A start is refused
+    (409 ``confirm_first``) unless ``accept_provisional_scope=True``, the
+    person's decision alone.
+
     Refusals come back as data (``started: false``, ``http_status``,
     ``code``): 400 ``unknown_objectives`` / ``not_proposed`` /
     ``not_divisible`` (start it whole) / ``not_strengthenable``; 404
     ``no_proposal``; 409 ``review_stale`` (start with the values returned),
-    ``generation_active`` or ``strengthening_unavailable``; 402 (the balance
-    cannot cover the estimate).
+    ``generation_active``, ``strengthening_unavailable`` or
+    ``confirm_first``; 402 (the balance cannot cover the estimate).
 
     Args:
         model_id: ID of the threat model.
@@ -1898,6 +1904,7 @@ async def start_control_build(
             default): the whole proposal.
         strengthen: True to strengthen in the same start, within the cap
             the estimate states. False (the default): the build alone.
+        accept_provisional_scope: True: start despite ``confirm_first``.
     """
     pin = {"scope_revision": scope_revision} if scope_revision is not None else {}
     ids = [i.strip() for i in (objective_ids or "").split(",") if i.strip()]
@@ -1905,6 +1912,8 @@ async def start_control_build(
         pin["objective_ids"] = ids
     if strengthen:
         pin["strengthen"] = True
+    if accept_provisional_scope:
+        pin["accept_provisional_scope"] = True
     try:
         return _dump(await _get_client().start_control_build(
             model_id, model_version=model_version, set_revision=set_revision,
@@ -7473,8 +7482,10 @@ async def get_review_playbook(server_version: str, model_id: str = "",
     - ``review_run``: the run you are working under. Close it with
       ``close_review_run`` and give the person its digest.
 
-    Pass ``evidence`` on every judgment. A refused judgment is parked for a
-    person: never retry it.
+    Pass ``evidence`` on every judgment. A judgment refused for missing
+    evidence (``evidence_missing``) parks nothing: send it again with
+    evidence. Any other refused judgment is parked for a person: never retry
+    it.
 
     Args:
         model_id: ID of the threat model. Empty (default): the playbook
@@ -9175,10 +9186,12 @@ async def answer_attacker_credentials(
     model_id: str,
     attacker_id: str,
     credential_classes: str = "",
+    zones: Optional[str] = None,
     evidence: str = "",
 ) -> dict:
     """Say which of the behavioural model's credential classes an attacker
-    holds. Mutating; creates a model version.
+    holds, and where given the zones it stands in. Mutating; creates a model
+    version.
 
     Answer from what the code or the owner shows. Empty means it holds no
     credential. Its privileges follow from what it holds, by rule: ``None``
@@ -9186,8 +9199,11 @@ async def answer_attacker_credentials(
     decides authority, ``Low`` otherwise; ``edit_attacker`` then refuses a
     privileges change (409 ``privileges_from_holdings``). A holder of a
     per-tenant class is placed at every tenant-isolation boundary,
-    suggested. Refused with 422 ``unknown_class`` (a class the model does not
-    have), 409 ``closure_not_offered`` (``get_behavioural_attackers`` reads
+    suggested. ``zones`` replaces the zones the attacker stands in, which
+    decide the classes its objectives are read under: correct them from what
+    the code or the owner shows. Refused with 422 ``unknown_class`` (a class
+    the model does not have) or ``unknown_zone`` (a zone it does not have),
+    409 ``closure_not_offered`` (``get_behavioural_attackers`` reads
     ``applies: false``), 404 ``no_attacker``.
 
     A program's answer is a judgment. Unless the workspace's delegation
@@ -9205,12 +9221,17 @@ async def answer_attacker_credentials(
         attacker_id: The attacker (e.g. "T3").
         credential_classes: Comma-separated class ids from
             ``credential_classes``; empty for none.
+        zones: Comma-separated zone ids the attacker stands in, replacing
+            those it stated; an empty string clears them. Omitted (the
+            default): its zones stand.
     """
     if not attacker_id.strip():
         raise ToolError("attacker_id is required.")
+    zone_list = None if zones is None else _class_list(zones)
     try:
         return _closure_change(_dump(await _get_client().answer_attacker_credentials(
-            model_id, attacker_id.strip(), _class_list(credential_classes))))
+            model_id, attacker_id.strip(), _class_list(credential_classes),
+            zones=zone_list)))
     except Exception as exc:
         raise _api_error(exc) from exc
 
