@@ -41,7 +41,22 @@ async def test_start_sends_the_reviewed_values(mock_env: None) -> None:
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_the_provisional_scope_is_accepted_only_when_asked(mock_env: None) -> None:
+    route = respx.post(f"{BASE}/controls/build").mock(return_value=httpx.Response(
+        200, json={"model_id": "tm-1", "started": True, "job_id": "j-1"}))
+    await MipitiClient().start_control_build(
+        "tm-1", model_version=4, set_revision=0, confirm_estimate=True)
+    assert "accept_provisional_scope" not in json.loads(route.calls[0].request.content)
+    await MipitiClient().start_control_build(
+        "tm-1", model_version=4, set_revision=0, confirm_estimate=True,
+        accept_provisional_scope=True)
+    assert json.loads(route.calls[1].request.content)["accept_provisional_scope"] is True
+
+
+@pytest.mark.asyncio
+@respx.mock
 @pytest.mark.parametrize("status,code", [(409, "review_stale"),
+                                         (409, "confirm_first"),
                                          (409, "generation_active"),
                                          (404, "no_proposal"),
                                          (402, "insufficient_credits")])
