@@ -9,6 +9,14 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.123.0] - 2026-12-16
+
+### Added
+
+- A judgment refused for missing evidence is sent again with evidence; the instructions and the review skill say so. (#439)
+- `answer_attacker_credentials` accepts `zones`, correcting where the attacker stands. (#439)
+- `start_control_build` accepts `accept_provisional_scope`, starting a build whose review asks to confirm the behavioural model first. (#439)
+
 ## [0.122.3] - 2026-12-10
 
 ### Changed
