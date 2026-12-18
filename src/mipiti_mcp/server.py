@@ -9815,6 +9815,58 @@ async def answer_entity_question(
         raise _api_error(exc) from exc
 
 
+@mcp.tool()
+async def dismiss_entity_advice(
+    server_version: str,
+    model_id: str,
+    entity_id: str,
+    input_hash: str,
+    advice_hash: str,
+    note: str = "",
+) -> dict:
+    """Dismiss the quality check's advice on an asset or attacker. Mutating;
+    creates no model version.
+
+    An entity's quality reading of outcome ``advice`` (on the review queue's
+    ``entity_quality`` row) carries ``advice``, a sharper wording of an entity
+    that fails no criterion, with ``input_hash`` and ``advice_hash``. Where the
+    code shows its words hold and drop nothing true, adopt them instead by
+    editing the entity (``edit_asset`` or ``edit_attacker``), as your own
+    statement. Otherwise dismiss it here: the review queue no longer lists
+    that advice while the check offers the same words, and advice in other
+    words is listed again. Advice is never a flag and is counted nowhere, so
+    dismissing it decides nothing about the model; the dismissal records who
+    made it.
+
+    Refused 409 ``stale`` when the entity, or what it is judged with, changed
+    since the verdict (read it again), 409 ``no_advice`` when no advice with
+    that hash stands, 404 for an entity the model does not hold.
+
+    Returns ``{entity_id, entity_kind, advice_hash, dismissed_at}``.
+
+    Args:
+        model_id: ID of the threat model.
+        entity_id: The asset or attacker (e.g. "T-04").
+        input_hash: The verdict's ``input_hash`` as it was read.
+        advice_hash: The advice's ``advice_hash`` as it was read.
+        note: Why it is dismissed (optional, at most 2000 characters).
+    """
+    if not entity_id.strip():
+        raise ToolError("entity_id is required.")
+    if not input_hash.strip():
+        raise ToolError("input_hash is required: the verdict's, as it was read.")
+    if not advice_hash.strip():
+        raise ToolError("advice_hash is required: the advice's, as it was read.")
+    if len(note) > 2000:
+        raise ToolError("note is at most 2000 characters.")
+    try:
+        return _dump(await _get_client().dismiss_entity_advice(
+            model_id, entity_id.strip(), input_hash.strip(), advice_hash.strip(),
+            note.strip()))
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
 _SETTLE_CHOICES = ("keep_person", "take_model", "set")
 
 
