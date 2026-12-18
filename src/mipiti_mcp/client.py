@@ -4171,6 +4171,17 @@ class MipitiClient:
         return await self._post(f"/api/models/{_seg(model_id)}/entities/{_seg(entity_id)}/answer",
                                 {"text": text, "input_hash": input_hash})
 
+    async def dismiss_entity_advice(self, model_id: str, entity_id: str, input_hash: str,
+                                    advice_hash: str, note: str = "") -> dict:
+        """POST /api/models/{model_id}/entities/{entity_id}/advice/dismiss.
+
+        Dismisses the quality check's advice on an entity, named by the
+        verdict's ``input_hash`` and the advice's ``advice_hash``.
+        """
+        return await self._post(
+            f"/api/models/{_seg(model_id)}/entities/{_seg(entity_id)}/advice/dismiss",
+            {"input_hash": input_hash, "advice_hash": advice_hash, "note": note})
+
     async def get_control_delta(self, model_id: str, control_id: str) -> dict:
         """GET /api/models/{model_id}/behavioural-model/controls/{control_id}/delta.
 

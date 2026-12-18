@@ -1858,9 +1858,11 @@ def test_a_cross_check_finding_is_relayed_and_dismissed_by_a_person() -> None:
     delta = " ".join(_descriptions()["get_control_delta"].split())
     assert "RELAY OPEN FINDINGS TO THE PERSON" in delta
     assert "never a program's" in delta
-    # The one dismissing tool dismisses a proposed attacker, a judgment a
-    # program takes under delegation; none dismisses a cross-check finding.
-    assert [n for n in _descriptions() if "dismiss" in n] == ["dismiss_proposed_attacker"]
+    # The dismissing tools dismiss a proposed attacker, a judgment a program
+    # takes under delegation, and the quality check's advice, which is never
+    # a flag; none dismisses a cross-check finding.
+    assert sorted(n for n in _descriptions() if "dismiss" in n) == [
+        "dismiss_entity_advice", "dismiss_proposed_attacker"]
     sufficiency = " ".join(_descriptions()["get_sufficiency"].split())
     assert "``commitments``" in sufficiency and "declaration" in sufficiency
 

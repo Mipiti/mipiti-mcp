@@ -101,7 +101,7 @@ mipiti-mcp install-skill --dir path/to/skills
 
 It replaces only a copy it wrote, and refuses to overwrite any other file.
 
-## Tools (<!--MCP_TOOL_COUNT-->180<!--/MCP_TOOL_COUNT-->)
+## Tools (<!--MCP_TOOL_COUNT-->181<!--/MCP_TOOL_COUNT-->)
 
 ### Threat Modeling
 
@@ -131,6 +131,7 @@ It replaces only a copy it wrote, and refuses to overwrite any other file.
 | `apply_entity_proposals` | Accept the corrections the quality check proposed for assets and attackers, each named by `entity_id`, the verdict's `input_hash` and the correction's `proposal_hash` (read as `quality` on `get_entity`), in one new model version. `drops` names each claim the words before made that the correction does not. Accepting is a judgment normally the owner's: a program's is parked for a person unless the workspace delegates `entity_correction_accepted`. A correction changes only the entity's words, never its position, credentials or components, and never removes a security property; the entity is rated for its new words, a person's rating kept and the new one held pending. Each entity reports `applied`, `unbound` (no `proposal_hash`: the correction is returned to name), `refused`, `property_removed`, `rejected`, `stale`, `none` or `unavailable`; one never stops the others. |
 | `settle_entity_rating` | Settle a rating held pending beside a person's (`rating_pending` on `get_entity`): `keep_person`, `take_model`, or `set` another, naming the pair's `pair_hash` as read. A judgment (`rating_reconfirmed`): a program's is parked for a person unless delegated. Refused 409 `stale` or `nothing_pending`. |
 | `answer_entity_question` | Answer, with a fact, the flag the quality check raised about an asset or attacker (a question, a defect or an invalid verdict), naming the verdict's `input_hash`. Kept with the entity and shown to every later check of it; queues that entity's check alone, which decides. Creates no version. Refused 409 `stale` or `not_flagged`. |
+| `dismiss_entity_advice` | Dismiss the quality check's advice on an asset or attacker (a sharper wording of an entity that fails no criterion), naming the verdict's `input_hash` and the advice's `advice_hash`. The review queue no longer lists that advice while the check offers the same words. Advice is adopted instead by editing the entity, as your own statement. Creates no version. Refused 409 `stale` or `no_advice`. |
 | `get_entity` | Read one entity of any kind. An attacker also carries `surface_extent` and `surface_extent_source`, which says whether a person attested it. |
 
 ### Trust Boundaries
