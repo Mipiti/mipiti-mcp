@@ -3134,8 +3134,8 @@ async def edit_asset(
 
     New words (name, description, security properties) are rated for: one
     rating call, at your cost; a rating a person chose is kept and the new
-    one held pending beside it. Adopting a quality check's ``advice`` is
-    your own edit of the words, stated with its ``change_reason``.
+    one held pending beside it. Adopted ``advice`` is your own edit, stated
+    in ``change_reason``; advice not adopted: ``dismiss_entity_advice``.
 
     LLM-gated on identity-bearing fields (name, description,
     security_properties). Factor and notes edits skip the gate.
@@ -3374,7 +3374,8 @@ async def edit_attacker(
     judgment (``rating_reconfirmed``). New words are rated for (one call, at
     your cost); a person's rating is kept, the new one held pending, and
     attested or holdings-given privileges never move. Adopting ``advice`` is
-    your own edit. The answer's ``model`` is the model's id, version and
+    your own edit; advice you do not adopt is dismissed with
+    ``dismiss_entity_advice``. The answer's ``model`` is the model's id, version and
     title; ``entities.attackers`` the attacker as it now stands.
 
     Attesting is a judgment: a person's edit attests what it writes
@@ -5714,7 +5715,9 @@ async def get_entity(
       ``defect``, ``question``, ``invalid``, or ``unchecked`` while none
       answers it as it stands), the ``warning``, the ``proposed`` correction
       or the ``question``, and the ``input_hash`` that
-      ``apply_entity_proposals`` and ``answer_entity_question`` name.
+      ``apply_entity_proposals`` and ``answer_entity_question`` name;
+      ``advice`` carries the ``advice_hash`` that ``dismiss_entity_advice``
+      names with that ``input_hash``.
       A waiting check adds ``check: {"queued": true, "runs_after"}``:
       read again after ``runs_after``, never re-request it.
       ``quality.last_verdict`` is the verdict before the latest answers,
