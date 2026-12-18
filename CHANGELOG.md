@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.124.0] - 2026-12-18
+
+### Added
+
+- Added `dismiss_entity_advice`: dismiss the quality check's suggested wording for an asset or attacker, so the review queue stops listing it while the check offers the same words. (#441)
+
 ## [0.123.0] - 2026-12-16
 
 ### Added
