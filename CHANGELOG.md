@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.125.0] - 2026-12-20
+
+### Added
+
+- `get_objective_scope`: why each objective is in a control build's scope or out of it, filtered by attacker, asset or reading, with a count of each reading across the model. (#443)
+
 ## [0.124.0] - 2026-12-18
 
 ### Added
