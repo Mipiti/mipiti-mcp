@@ -2161,6 +2161,14 @@ class MipitiClient:
         """
         return await self._get(f"/api/models/{_seg(model_id)}/objectives/grouping")
 
+    async def get_objective_scope(self, model_id: str) -> dict:
+        """GET /api/models/{model_id}/objectives/scope.
+
+        Why each live objective is in scope or not, read from the stored
+        analysis. Writes, analyses and queues nothing.
+        """
+        return await self._get(f"/api/models/{_seg(model_id)}/objectives/scope")
+
     async def set_objective_grouping(
         self, model_id: str, enabled: bool, model_version: int,
     ) -> dict:

@@ -6879,6 +6879,59 @@ async def get_objective_grouping(
 
 
 @mcp.tool()
+async def get_objective_scope(
+    server_version: str,
+    model_id: str,
+    attacker_id: str = "",
+    asset_id: str = "",
+    reading: str = "",
+) -> dict:
+    """Why each objective is in a control build's scope or out of it.
+    Read-only, from the stored behavioural analysis: nothing is analysed,
+    queued or charged. Read it before saying why an objective is in or out
+    of scope, rather than inferring it.
+
+    Each objective's ``reading`` is one of: ``in_scope``; ``computing`` (a
+    stored result it needs is not there yet, so it stays in;
+    ``results_computing`` counts them); ``adds_nothing`` (its attacker adds
+    nothing to what the environment alone causes to the asset);
+    ``attacker_carried`` (another attacker's objective of the asset owes
+    everything it owes, at a tier at least its own; ``carried_by`` names
+    that attacker); ``environment_carried`` (an attacker objective of the
+    asset carries the environment's threats); or ``no_behavioural_model``.
+    Each row also says whether it is ``unreachable`` or ``dispositioned``,
+    and, where its attacker's holdings were read as trusted, ``holds`` and
+    ``holdings_source``.
+
+    Returns ``applies`` (whether the model's behavioural analysis decides
+    scope at all), ``complete``, ``out_of_scope`` (how many of every live
+    objective are out), ``by_reading`` (how many of every live objective
+    have each reading), and ``objectives``, the rows matching the filters.
+
+    Args:
+        model_id: ID of the threat model.
+        attacker_id: Only this attacker's objectives (e.g. ``T-09``).
+        asset_id: Only this asset's objectives (e.g. ``A-01``).
+        reading: Only objectives with this reading (e.g. ``in_scope``).
+    """
+    try:
+        report = _dump(await _get_client().get_objective_scope(model_id))
+    except Exception as exc:
+        raise _api_error(exc) from exc
+    rows = report.get("objectives") or []
+    by_reading: dict = {}
+    for row in rows:
+        by_reading[row.get("reading", "")] = by_reading.get(row.get("reading", ""), 0) + 1
+    report["by_reading"] = by_reading
+    report["objectives"] = [
+        row for row in rows
+        if (not attacker_id or row.get("attacker_id") == attacker_id)
+        and (not asset_id or row.get("asset_id") == asset_id)
+        and (not reading or row.get("reading") == reading)]
+    return report
+
+
+@mcp.tool()
 async def set_objective_grouping(
     server_version: str,
     model_id: str,
