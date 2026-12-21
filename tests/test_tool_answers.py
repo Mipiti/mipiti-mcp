@@ -37,7 +37,8 @@ def _client(monkeypatch, **methods):
 async def test_a_refine_that_cannot_apply_says_so(monkeypatch) -> None:
     _client(monkeypatch, refine_threat_model=ChatResponse(
         content="Asset 'A9' not found in the model."))
-    out = await server.refine_threat_model("v", "tm-001", "Edit A9", _Ctx())
+    out = await server.refine_threat_model("v", "tm-001", "Edit A9", _Ctx(),
+                                           confirm_estimate=True)
     assert out == {"model_id": "tm-001", "changed": False,
                    "message": "Asset 'A9' not found in the model."}
 

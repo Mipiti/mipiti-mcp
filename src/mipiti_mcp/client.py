@@ -52,6 +52,19 @@ result; raises where the job failed or the wait ended first."""
 class JobNotFinished(RuntimeError):
     """A write's job outlasted the wait: it goes on, and may still land."""
 
+
+class StreamStopped(RuntimeError):
+    """A generation's, refinement's or question's stream ended with an error
+    event. ``event`` is the event whole: ``code``, ``message`` and, for a run
+    stopped at its payer's balance or its approved figure, ``job_id``,
+    ``spent``, ``figures`` and ``resume`` (``{resume_job}``) where it can be
+    resumed; for a refinement over the spending allowance,
+    ``escalation_id``."""
+
+    def __init__(self, event: dict):
+        super().__init__(event.get("message") or "Unknown error")
+        self.event = event
+
 from .types import (
     ChatResponse,
     ComplianceFramework,
@@ -484,6 +497,7 @@ class MipitiClient:
         provenance: dict[str, Any] | None = None,
         intent: str | None = None,
         resume: bool = False,
+        resume_job: str | None = None,
     ) -> dict[str, Any]:
         """POST /api/model/stream, consume SSE events, return final payload.
 
@@ -492,6 +506,12 @@ class MipitiClient:
         ``resume`` asks to generate the model ``model_id`` names from its
         behavioural model; the API refuses it, never reading it as a new
         generation, when that model does not await its first generation.
+        ``resume_job`` resumes the run of that job, which stopped at its
+        payer's balance or its approved figure: the request must be the one
+        that stopped, and the calls it made are not paid for again.
+
+        An ``error`` event raises :class:`StreamStopped` carrying the event
+        whole, so a stop's job, figures and resume are not lost.
 
         A refusal before the stream starts (the API answers with an error
         status, not an event stream) raises ``httpx.HTTPStatusError`` with
@@ -521,6 +541,8 @@ class MipitiClient:
             body["provenance"] = provenance
         if resume:
             body["resume"] = True
+        if resume_job:
+            body["resume_job"] = resume_job
 
         # Generate a fresh Idempotency-Key for this stream request. The
         # streaming endpoint handles caching directly (the global middleware
@@ -575,7 +597,7 @@ class MipitiClient:
                     similar_data = json.loads(sse.data)
                 elif event_type == "error":
                     data = json.loads(sse.data)
-                    raise RuntimeError(data.get("message", "Unknown error"))
+                    raise StreamStopped(data if isinstance(data, dict) else {})
 
         if chat_data:
             return chat_data
@@ -598,8 +620,13 @@ class MipitiClient:
         parent_id: str | None = None,
         on_progress: ProgressCallback | None = None,
         provenance: dict[str, Any] | None = None,
+        resume_job: str | None = None,
     ) -> GenerateResult | ChatResponse | dict:
-        """Returns a ``GenerateResult`` on normal generation, OR a raw
+        """``resume_job``: resume the generation of that job, stopped at its
+        payer's balance or its approved figure, sent with the same
+        description and settings.
+
+        Returns a ``GenerateResult`` on normal generation, OR a raw
         ``{"similar_models": [{id, title, reason}, ...]}`` dict when
         the backend short-circuited because similar models already
         exist in the workspace. Pass ``force_generate=True`` to skip
@@ -630,6 +657,7 @@ class MipitiClient:
             on_progress=on_progress,
             provenance=provenance,
             intent="generate",
+            resume_job=resume_job,
         )
         if isinstance(data, dict) and "similar_models" in data:
             return data
@@ -680,17 +708,49 @@ class MipitiClient:
         model_id: str,
         instruction: str,
         on_progress: ProgressCallback | None = None,
+        resume_job: str | None = None,
     ) -> GenerateResult | ChatResponse:
         """A ``GenerateResult`` when the refine wrote a version; a
         ``ChatResponse`` when it answered in prose and wrote nothing (a
-        targeted change naming an entity the model does not have)."""
+        targeted change naming an entity the model does not have).
+        ``resume_job``: resume the refine of that job, stopped at its payer's
+        balance or its approved figure, sent with the same instruction."""
         data = await self._stream_model(
             [{"role": "user", "content": instruction}],
             model_id=model_id,
             on_progress=on_progress,
             intent="refine",
+            resume_job=resume_job,
         )
         return self._stream_answer(data)
+
+    async def estimate_refine(self, model_id: str, instruction: str) -> dict:
+        """What refining ``model_id`` by ``instruction`` would cost, and the
+        figures the run would be held to: POST /api/model/stream with
+        ``estimate_only=true``. Nothing is called or written."""
+        return await self._post(
+            "/api/model/stream",
+            {"messages": [{"role": "user", "content": instruction}],
+             "model_id": model_id, "intent": "refine"},
+            params={"estimate_only": "true"},
+        )
+
+    async def list_held_runs(self) -> dict:
+        """The runs the caller pays for that stopped at the figure approved
+        for them: GET /api/held-runs."""
+        return await self._get("/api/held-runs")
+
+    async def extend_held_run(self, job_id: str, credits: float | None = None,
+                              estimate_only: bool = False) -> dict:
+        """Approve ``credits`` more (the proposed amount when None) for the
+        held run ``job_id``: POST /api/held-runs/{job_id}/extend.
+        ``estimate_only`` answers what would be approved and changes
+        nothing."""
+        return await self._post(
+            f"/api/held-runs/{_seg(job_id)}/extend",
+            {} if credits is None else {"credits": credits},
+            params={"estimate_only": "true"} if estimate_only else None,
+        )
 
     async def query_threat_model(
         self, model_id: str, question: str,

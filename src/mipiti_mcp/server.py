@@ -679,6 +679,7 @@ async def generate_threat_model(
     provenance_source_ref: str = "",
     provenance_source_url: str = "",
     model_id: str = "",
+    resume_job: str = "",
 ) -> dict:
     """Only for a system no model covers: a change to a modelled system is
     ``refine_threat_model`` on its model (``get_review_playbook`` without a
@@ -687,7 +688,7 @@ async def generate_threat_model(
     Generate a threat model from a feature description: trust
     boundaries, assets (Confidentiality, Integrity, Availability, Usage),
     capability-defined attackers, the control objective matrix and
-    assumptions. A multi-step pipeline; progress is reported automatically.
+    assumptions. Several steps; progress is reported automatically.
 
     **Similar models:** where an existing model covers the system,
     nothing is generated: ``{"similar_models": [{"id", "title", "reason"}],
@@ -703,18 +704,20 @@ async def generate_threat_model(
     until ``generation_ready`` is true and call
     ``generate_from_behavioural_model`` with the ``model_id`` (``next`` says
     so). No control build is proposed until then. Deprecated: ``model_id``
-    here; with an empty description it does the same, with one it is
-    refused (``resume_takes_no_description``).
+    here (with a description, ``resume_takes_no_description``).
 
     Answer: ``{model_id, version, title, asset_count, attacker_count,
     control_objective_count, controls_status, ...}``. ``proposed``: a build
-    is proposed (``proposal``: what it builds, ``estimated_credits``, the
+    is proposed (``proposal``, ``estimated_credits``, and the
     ``model_version``, ``set_revision`` and ``scope_revision`` a start
     names); review it with the user, then ``start_control_build`` with
-    ``confirm_estimate=True``. ``none_owed``: nothing is owed;
-    ``unavailable`` / ``error``: read ``get_control_generation_status``. A
-    ``governor`` at ``warning`` or ``exhausted``: relay it; queued work
-    resumes at ``resets_at``, never dropped.
+    ``confirm_estimate=True``. ``unavailable`` / ``error``: read
+    ``get_control_generation_status``. A ``governor`` at ``warning`` or
+    ``exhausted``: relay it; queued work resumes at ``resets_at``.
+
+    **Stopped** (balance or approved figure): ``{stopped: true, resume_job,
+    next}``. Follow ``next``; call again with the same arguments and
+    ``resume_job``: no call made is paid twice.
 
     Args:
         feature_description: Description of the feature or system to
@@ -747,6 +750,8 @@ async def generate_threat_model(
         model_id: Deprecated: use ``generate_from_behavioural_model``. With
             an empty ``feature_description`` it does the same; with a
             description it is refused (``resume_takes_no_description``).
+        resume_job: The ``resume_job`` a stopped generation answered: resumes
+            it, sent with the same arguments it was started with.
     """
     if model_id.strip():
         if feature_description.strip():
@@ -777,6 +782,7 @@ async def generate_threat_model(
             parent_id=parent_id,
             on_progress=progress,
             provenance=provenance,
+            **({"resume_job": resume_job.strip()} if resume_job.strip() else {}),
         )
         await progress.complete()
         # Similar-model short-circuit: client returned a plain dict
@@ -795,7 +801,50 @@ async def generate_threat_model(
             }
         return _generation_answer(result)
     except Exception as exc:
+        stopped = _stopped_answer(exc, tool="generate_threat_model")
+        if stopped is not None:
+            return stopped
         raise _api_error(exc) from exc
+
+
+#: The codes a generation or refinement stops with for what it may spend.
+_SPEND_STOPS = ("estimate_exhausted", "insufficient_credits")
+
+
+def _stopped_answer(exc: Exception, *, tool: str) -> dict | None:
+    """A stream that stopped for what it may spend, as data an agent acts
+    on; None for any other error. ``tool`` is the tool a resume calls."""
+    event = getattr(exc, "event", None)
+    if not isinstance(event, dict):
+        return None
+    code = event.get("code") or ""
+    if code == "allowance_exceeded":
+        return {"started": False, "parked": True, "code": code,
+                "escalation_id": event.get("escalation_id") or "",
+                "message": event.get("message") or "",
+                "next": ("It is over the workspace's spending allowance for programs and is "
+                         "parked for a person to approve. Tell the person; do not retry.")}
+    if code not in _SPEND_STOPS:
+        return None
+    job = (event.get("resume") or {}).get("resume_job") or ""
+    answer = {"stopped": True, "code": code, "message": event.get("message") or "",
+              "job_id": event.get("job_id") or "", "spent": event.get("spent"),
+              "figures": event.get("figures"), "resume_job": job or None}
+    if not job:
+        answer["next"] = "It cannot be resumed: nothing it bought was kept. Tell the person."
+    elif code == "estimate_exhausted":
+        answer["next"] = (
+            "It reached the figure approved for it. Approving more is a paid act: call "
+            f"extend_held_run(job_id={job!r}) for the estimate, relay it, confirm only with "
+            f"the person's agreement or within the allowance, then call {tool} again with "
+            f"the same arguments and resume_job={job!r}: the calls it made are not paid "
+            "for again.")
+    else:
+        answer["next"] = (
+            "Its payer's balance does not cover its next call. Tell the person to add "
+            f"credits, then call {tool} again with the same arguments and "
+            f"resume_job={job!r}: the calls it made are not paid for again.")
+    return answer
 
 
 class _StreamProgress:
@@ -961,39 +1010,51 @@ async def refine_threat_model(
     model_id: str,
     instruction: str,
     ctx: Context,
+    confirm_estimate: bool = False,
+    resume_job: str = "",
 ) -> dict:
     """Refine an existing threat model based on an instruction: the way a
     change to a system a model covers is described (a feature, a fix, an
     integration). Find the model first with ``get_review_playbook`` without
     a model, which lists the workspace's models.
 
-    Updates the model's assets, attackers, trust boundaries, and
-    control objectives based on the instruction. Creates a new
-    version. Progress is reported automatically.
+    Updates the model's assets, attackers, trust boundaries and control
+    objectives, as a new version. Progress is reported automatically.
 
-    Refine CANNOT silently replace an entity's identity under a
-    stable ID or silently drop an entity. Behavior:
+    A paid act, mutating only with ``confirm_estimate=True``. Without it
+    nothing runs: ``{estimated: true, estimate, figures, next}`` (the
+    credits, whether the payer holds them, and the figures the run is held
+    to: expected, the figure it will not pass, its largest call). Relay it;
+    with the person's agreement or within the workspace's spending
+    allowance, call again with ``confirm_estimate=True``. Over the allowance
+    it is parked for a person (``parked: true``, ``escalation_id``): do not
+    retry.
 
-    - **Preserved entities** where the LLM proposed an identity-
-      bearing rewrite (name / description / security_properties on
-      assets; capability / archetype / position on attackers) run
-      through a semantic-preservation guard. Rewrites classified as
-      ``replace`` or ``ambiguous`` (or ``unavailable`` if the gate
-      LLM is down) have their identity fields REVERTED to the
-      pre-refine values. Each rejection shows up as an entry in the
-      ``semantic_rejections`` array in this tool's return value —
+    **Stopped:** a refine stopped at its payer's balance or its approved
+    figure answers ``{stopped: true, code, job_id, spent, figures,
+    resume_job, next}``. Follow ``next``, then call again with the same
+    ``model_id`` and ``instruction`` and ``resume_job``: it resumes where it
+    stopped, paying again for none of its calls, and is not estimated again.
+
+    Refine never silently replaces an entity's identity or drops one:
+
+    - An identity-bearing rewrite of a kept entity (an asset's name,
+      description or properties; an attacker's capability, archetype or
+      position) the semantic guard reads as ``replace``, ``ambiguous`` or
+      ``unavailable`` is REVERTED, and listed in ``semantic_rejections``:
       surface these to the operator.
-    - **Entities the LLM drops** from the refined output are re-
-      appended to the model unchanged. The only sanctioned removal
-      path is ``remove_entity (entity_type="asset")`` / ``remove_entity (entity_type="attacker")`` (soft-delete).
-    - **CO IDs are stable** across refinements; pairs (asset,
-      attacker) that disappear come back as tombstones with
-      ``removed=True`` (not renumbered). Controls that only mapped
-      to tombstoned COs become orphaned at read time.
+    - An entity the rewrite drops is appended back unchanged; removal is
+      ``remove_entity`` (soft-delete).
+    - Objective ids are stable: a pair that disappears stays as a tombstone
+      (``removed=True``), and a control mapped only to tombstones is
+      orphaned.
 
     Args:
         model_id: ID of the threat model to refine.
         instruction: What to change, e.g. "Add CSRF attack vectors".
+        confirm_estimate: False (default) estimates; True refines.
+        resume_job: The ``resume_job`` a stopped refine answered: resumes
+            it, with the same ``model_id`` and ``instruction``.
 
     Return shape:
         {
@@ -1025,6 +1086,19 @@ async def refine_threat_model(
     ``semantic_rejections`` is sent by a broad rewrite only; a targeted
     change runs no such guard and reports it empty.
     """
+    resume_job = resume_job.strip()
+    if not resume_job and not confirm_estimate:
+        try:
+            estimate = await _get_client().estimate_refine(model_id, instruction)
+        except Exception as exc:
+            raise _api_error(exc) from exc
+        return {
+            "estimated": True, "model_id": model_id,
+            "estimate": estimate.get("estimate"), "figures": estimate.get("figures"),
+            "next": ("Nothing ran. Relay the estimate; with the person's agreement, or "
+                     "within the workspace's spending allowance, call refine_threat_model "
+                     "again with the same instruction and confirm_estimate=True."),
+        }
     # See generate_threat_model for rationale on the last-total tracker.
     last_progress_total: list[float] = [0.0, 0.0]
 
@@ -1035,6 +1109,7 @@ async def refine_threat_model(
     try:
         result = await _get_client().refine_threat_model(
             model_id, instruction, on_progress=on_progress,
+            **({"resume_job": resume_job} if resume_job else {}),
         )
         if last_progress_total[1] > 0:
             await _safe_report_progress(
@@ -1075,6 +1150,66 @@ async def refine_threat_model(
             **({"governor": _gov} if (_gov := getattr(result, "governor", None)) else {}),
             **_controls_build_fields(result),
         }
+    except Exception as exc:
+        stopped = _stopped_answer(exc, tool="refine_threat_model")
+        if stopped is not None:
+            return stopped
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
+async def list_held_runs(server_version: str) -> dict:
+    """The runs you pay for that stopped at the figure approved for them.
+    Read-only.
+
+    Each run: ``job_id``, ``kind`` and ``what`` (a control build, a
+    refinement, a model check, ...), ``model_id``, ``expected``, the
+    ``limit`` it reached, ``spent``, what its refused call ``needed`` and the
+    amount ``proposed`` to approve. ``extend_held_run`` approves more."""
+    try:
+        return await _get_client().list_held_runs()
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
+async def extend_held_run(
+    server_version: str,
+    job_id: str,
+    credits: float | None = None,
+    confirm_estimate: bool = False,
+) -> dict:
+    """Approve more for a run stopped at its approved figure. A paid act;
+    mutating only with ``confirm_estimate=True``.
+
+    1. Call with ``confirm_estimate=False`` (the default): nothing changes;
+       the answer says what would be approved (``credits``, ``limit_after``)
+       and whether its payer holds it (``pool``, ``balance``,
+       ``sufficient``). Relay it.
+    2. With the person's agreement, or within the workspace's spending
+       allowance for programs, call again with ``confirm_estimate=True``. The
+       run's figure rises by exactly that amount, and ``resume`` says what
+       follows: ``resumed`` (a paused build or check goes on), ``waits``
+       (claimed again when its wait ends), or ``send_again`` with
+       ``resume_job``: call the tool that started it (``refine_threat_model``
+       or ``generate_threat_model``) again with the same arguments and that
+       ``resume_job``. Over the allowance it is parked for a person; do not
+       retry.
+
+    Refusals: 404 (no run you can see), 409 ``not_held`` (it is not stopped
+    at its figure), 402 ``insufficient_credits`` (its payer does not hold
+    that much: credits are added first).
+
+    Args:
+        job_id: The run's job, as ``list_held_runs`` or a stopped run names it.
+        credits: How much more to approve; the proposed amount when omitted.
+        confirm_estimate: False (default) estimates; True approves.
+    """
+    if not job_id.strip():
+        raise ToolError("job_id is required.")
+    try:
+        return await _get_client().extend_held_run(
+            job_id.strip(), credits=credits, estimate_only=not confirm_estimate)
     except Exception as exc:
         raise _api_error(exc) from exc
 
