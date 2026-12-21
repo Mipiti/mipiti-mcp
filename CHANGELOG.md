@@ -9,6 +9,14 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.126.0] - 2026-12-21
+
+### Added
+
+- `refine_threat_model` now returns an estimate first; call it again with `confirm_estimate=True` to run the refinement. (#445)
+- A generation or refinement that stops for credits or at its approved figure can be resumed with `resume_job`, without paying again for the calls it already made. (#445)
+- New tools `list_held_runs` and `extend_held_run`: see the runs stopped at their approved figure and approve more for one. (#445)
+
 ## [0.125.0] - 2026-12-20
 
 ### Added
