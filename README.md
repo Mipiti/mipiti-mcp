@@ -101,7 +101,7 @@ mipiti-mcp install-skill --dir path/to/skills
 
 It replaces only a copy it wrote, and refuses to overwrite any other file.
 
-## Tools (<!--MCP_TOOL_COUNT-->182<!--/MCP_TOOL_COUNT-->)
+## Tools (<!--MCP_TOOL_COUNT-->184<!--/MCP_TOOL_COUNT-->)
 
 ### Threat Modeling
 
@@ -377,6 +377,8 @@ Overlapping, semantics-free grouping of models (the Affiliation primitive) — f
 |------|-------------|
 | `get_setup_status` | Check which onboarding steps are done. |
 | `complete_setup_step` | Mark an onboarding step as done (mcp_configured, mipiti_verify_installed, ci_secret_added, ci_pipeline_added). |
+| `list_held_runs` | The runs you pay for that stopped at the figure approved for them: each with what it is, what it was expected to cost, the limit it reached, what it spent, what its refused call needed and the amount proposed to approve. Read-only. |
+| `extend_held_run` | Approve more for a run stopped at its approved figure: estimate first (what would be approved and whether its payer holds it), then confirm with `confirm_estimate=True`. A paid act, admitted within the workspace's spending allowance for programs. The run's figure rises by exactly that amount; a generation or refinement is then sent again with `resume_job`. |
 
 ### CWE Classification
 

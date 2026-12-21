@@ -769,7 +769,8 @@ class TestGenerateThreatModel:
         ctx = _mock_ctx()
         with _patch_client(mock):
             result = await refine_threat_model(
-                server_version="0", model_id="tm-001", instruction="x", ctx=ctx)
+                server_version="0", model_id="tm-001", instruction="x", ctx=ctx,
+                confirm_estimate=True)
         assert result["governor"] == gov
 
     @pytest.mark.asyncio
@@ -871,7 +872,7 @@ class TestRefineThreatModel:
         mock = _mock_client()
         ctx = _mock_ctx()
         with _patch_client(mock):
-            result = await refine_threat_model(server_version="0", model_id="tm-001", instruction="Add CSRF", ctx=ctx)
+            result = await refine_threat_model(server_version="0", model_id="tm-001", instruction="Add CSRF", ctx=ctx, confirm_estimate=True)
         assert result["model_id"] == "tm-001"
         # Live-count keys are present and agree with mock shape.
         assert "live_asset_count" in result
@@ -897,7 +898,7 @@ class TestRefineThreatModel:
             with pytest.raises(Exception) as ei:
                 await refine_threat_model(
                     server_version="0", model_id="tm-001",
-                    instruction="Add CSRF", ctx=ctx,
+                    instruction="Add CSRF", ctx=ctx, confirm_estimate=True,
                 )
         assert "not saved" in str(ei.value).lower()
 
@@ -925,7 +926,7 @@ class TestRefineThreatModel:
         with _patch_client(mock):
             result = await refine_threat_model(
                 server_version="0", model_id="tm-001",
-                instruction="Rename A-04", ctx=ctx,
+                instruction="Rename A-04", ctx=ctx, confirm_estimate=True,
             )
         rejections = result["semantic_rejections"]
         assert len(rejections) == 1
@@ -965,7 +966,7 @@ class TestRefineThreatModel:
         with _patch_client(mock):
             result = await refine_threat_model(
                 server_version="0", model_id="tm-001",
-                instruction="..", ctx=ctx,
+                instruction="..", ctx=ctx, confirm_estimate=True,
             )
         assert result["asset_count"] == 2
         assert result["live_asset_count"] == 1
@@ -1028,6 +1029,7 @@ class TestProgressChannelClosed:
                 model_id="tm-001",
                 instruction="Add CSRF",
                 ctx=ctx,
+                confirm_estimate=True,
             )
         assert result["model_id"] == "tm-001"
 
