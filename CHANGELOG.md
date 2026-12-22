@@ -9,6 +9,15 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.127.0] - 2026-12-22
+
+### Added
+
+- New tool `declare_code_baseline`: declare that a model describes the code at a commit, so only later changes are reported as unseen. (#447)
+- `reconcile_model` accepts a `code_seen` observation recording the code reviewed against the model, as the tokens `mipiti-verify seen` lists. (#447)
+- docutils 0.23.2 in the build lockfile (CVE-2026-144963, CVE-2026-144966). (#447)
+- The `mipiti-review` skill is used after a code change too. Once CI has reported, it opens CI's report of the code the model has not seen with `mipiti-verify seen --open`, reviews that code against the model, and reports it through `reconcile_model`. Run `mipiti-mcp install-skill` again to update an installed copy. (#448)
+
 ## [0.126.0] - 2026-12-21
 
 ### Added
