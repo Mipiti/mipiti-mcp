@@ -386,3 +386,15 @@ def test_the_skill_ships_in_the_agent_skills_format():
 
     text = SOURCE.read_text()
     assert text.startswith("---\nname: mipiti-review\ndescription: ")
+
+
+def test_the_skill_reviews_changed_code_against_the_model():
+    """The skill is used after a code change, and says to list the code the
+    model has not seen, review it, and report it through ``reconcile_model``."""
+    from mipiti_mcp.skill_install import SOURCE
+
+    text = SOURCE.read_text()
+    description = text.split("description: ", 1)[1].split("\n", 1)[0]
+    assert "after changing code a Mipiti model covers" in description
+    assert "`mipiti-verify seen`" in text and "--working-tree" in text
+    assert "`code_seen` observation through `reconcile_model`" in text

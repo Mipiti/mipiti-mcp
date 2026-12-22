@@ -1,6 +1,6 @@
 ---
 name: mipiti-review
-description: Work a Mipiti threat model's review queue (proposals, behavioural questions, entity flags, decisions waiting on the owner) through the Mipiti MCP server. Use when asked to review, clear or work the decisions, proposals or questions of a Mipiti model.
+description: Work a Mipiti threat model's review queue (proposals, behavioural questions, entity flags, decisions waiting on the owner, code the model has not seen) through the Mipiti MCP server. Use when asked to review, clear or work the decisions, proposals or questions of a Mipiti model, and after changing code a Mipiti model covers.
 ---
 
 <!-- mipiti-mcp install-skill: this file is replaced when the skill is installed again -->
@@ -31,7 +31,13 @@ there every time.
 5. A paid act (an extraction, a regeneration, a check, a build, a judgement
    of objectives) runs only with the person's agreement to its estimate, or within the
    workspace's spending allowance.
-6. Call `get_review_playbook` again after a round of work.
-7. Close the run with `close_review_run`, with your notes, and give the
+6. After changing code a model covers, run `mipiti-verify seen` with the
+   model's id in your checkout (`--working-tree` for work not yet
+   committed). Read each range it lists against the model, change the model
+   where the code shows it wrong, and report what you reviewed as a
+   `code_seen` observation through `reconcile_model`. Only the tokens it
+   lists leave the checkout, never code.
+7. Call `get_review_playbook` again after a round of work.
+8. Close the run with `close_review_run`, with your notes, and give the
    person the digest it returns: what was decided and on what evidence, what
    waits on them, what was spent, and how each decision is undone.
