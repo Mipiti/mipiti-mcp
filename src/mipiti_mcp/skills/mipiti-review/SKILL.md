@@ -31,12 +31,19 @@ there every time.
 5. A paid act (an extraction, a regeneration, a check, a build, a judgement
    of objectives) runs only with the person's agreement to its estimate, or within the
    workspace's spending allowance.
-6. After changing code a model covers, run `mipiti-verify seen` with the
-   model's id in your checkout (`--working-tree` for work not yet
-   committed). Read each range it lists against the model, change the model
+6. After changing code a model covers, review it against the model as you
+   write it. Once it is pushed and CI has reported, run
+   `mipiti-verify seen MODEL_ID --open --output json` in your checkout: it
+   checks CI's signature on the branch's latest report and opens, with this
+   machine's own key, the file and lines of each unit no review covers. Read
+   each range at the report's commit against the model, change the model
    where the code shows it wrong, and report what you reviewed as a
-   `code_seen` observation through `reconcile_model`. Only the tokens it
-   lists leave the checkout, never code.
+   `code_seen` observation through `reconcile_model`, with the tokens it
+   lists. Only those tokens leave the checkout, never code. Where the report
+   was sealed to no machine, or not to this one, run
+   `mipiti-verify seen --new-agent-key NAME` and ask the person to commit the
+   line it prints to `.mipiti/seen-agents`; never commit or send the private
+   key.
 7. Call `get_review_playbook` again after a round of work.
 8. Close the run with `close_review_run`, with your notes, and give the
    person the digest it returns: what was decided and on what evidence, what
