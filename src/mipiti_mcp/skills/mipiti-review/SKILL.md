@@ -1,6 +1,6 @@
 ---
 name: mipiti-review
-description: Work a Mipiti threat model's review queue (proposals, behavioural questions, entity flags, decisions waiting on the owner) through the Mipiti MCP server. Use when asked to review, clear or work the decisions, proposals or questions of a Mipiti model.
+description: Work a Mipiti threat model's review queue (proposals, behavioural questions, entity flags, decisions waiting on the owner, code the model has not seen) through the Mipiti MCP server. Use when asked to review, clear or work the decisions, proposals or questions of a Mipiti model, and after changing code a Mipiti model covers.
 ---
 
 <!-- mipiti-mcp install-skill: this file is replaced when the skill is installed again -->
@@ -31,7 +31,20 @@ there every time.
 5. A paid act (an extraction, a regeneration, a check, a build, a judgement
    of objectives) runs only with the person's agreement to its estimate, or within the
    workspace's spending allowance.
-6. Call `get_review_playbook` again after a round of work.
-7. Close the run with `close_review_run`, with your notes, and give the
+6. After changing code a model covers, review it against the model as you
+   write it. Once it is pushed and CI has reported, run
+   `mipiti-verify seen MODEL_ID --open --output json` in your checkout: it
+   checks CI's signature on the branch's latest report and opens, with this
+   machine's own key, the file and lines of each unit no review covers. Read
+   each range at the report's commit against the model, change the model
+   where the code shows it wrong, and report what you reviewed as a
+   `code_seen` observation through `reconcile_model`, with the tokens it
+   lists. Only those tokens leave the checkout, never code. Where the report
+   was sealed to no machine, or not to this one, run
+   `mipiti-verify seen --new-agent-key NAME` and ask the person to commit the
+   line it prints to `.mipiti/seen-agents`; never commit or send the private
+   key.
+7. Call `get_review_playbook` again after a round of work.
+8. Close the run with `close_review_run`, with your notes, and give the
    person the digest it returns: what was decided and on what evidence, what
    waits on them, what was spent, and how each decision is undone.

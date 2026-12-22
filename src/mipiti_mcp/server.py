@@ -7430,7 +7430,8 @@ async def reconcile_model(
       * ``description_drift`` - the code does more or less than a sentence
         of the description or a claim of the project's text; a person decides.
       * ``code_seen`` - code you reviewed against the model, as the tokens
-        ``mipiti-verify seen --output json`` lists. A judgment.
+        ``mipiti-verify seen MODEL_ID --open --output json`` lists from CI's
+        report. A judgment.
 
     The platform decides the consequence. Proposals are never applied on
     the agent's word, with one exception: a component change on a
