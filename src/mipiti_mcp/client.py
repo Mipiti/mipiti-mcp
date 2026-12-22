@@ -3514,6 +3514,19 @@ class MipitiClient:
              "note": note},
         )
 
+    async def declare_code_baseline(
+        self, model_id: str, repo: str, commit: str, rationale: str = "",
+    ) -> dict:
+        """POST /api/models/{model_id}/seen/baselines.
+
+        Declare that the model describes the code at a commit of a repository,
+        in the model's current scope; a refusal surfaces as an HTTP 403 whose
+        detail carries ``escalation_id``."""
+        return await self._post(
+            f"/api/models/{_seg(model_id)}/seen/baselines",
+            {"repo": repo, "commit": commit, "rationale": rationale},
+        )
+
     async def get_design_leverage(
         self, model_id: str, include_design_moves: bool = False, top: int = 5,
     ) -> dict:

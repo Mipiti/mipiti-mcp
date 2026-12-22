@@ -7391,7 +7391,7 @@ def _parse_path_list(raw: Optional[str]) -> List[str]:
 
 _RECONCILE_OBSERVATION_KINDS = (
     "mechanism_named", "component_present", "component_absent", "forbidden_behavior",
-    "description_drift",
+    "description_drift", "code_seen",
 )
 
 
@@ -7404,10 +7404,8 @@ async def reconcile_model(
     observations: Optional[str] = None,
 ) -> dict:
     """Reconcile a threat model with the code it describes. Call this after
-    reading the code and before (or instead of) editing the model by hand:
-    report what changed and what you observed, and the platform decides the
-    consequence of each observation. Mutating only where the platform
-    applies an observation (see below).
+    reading the code, before editing the model by hand: report what changed
+    and what you observed; the platform decides each consequence.
 
     Two inputs, both optional:
 
@@ -7417,8 +7415,7 @@ async def reconcile_model(
       the model's provenance). The platform maps them onto components and
       reports which components changed, which paths no component claims,
       and whether a refresh is recommended.
-    - ``observations``: what you saw in the code that the model does not
-      say. Each observation lands in one of five buckets by ``kind``:
+    - ``observations``: what you saw in the code. Each lands by ``kind``:
 
       * ``mechanism_named`` - the control's mechanism exists under another
         name (``subject_id`` = control id). Follow up with ``refine_control``
@@ -7432,6 +7429,8 @@ async def reconcile_model(
         out (``subject_id`` = control id, or empty).
       * ``description_drift`` - the code does more or less than a sentence
         of the description or a claim of the project's text; a person decides.
+      * ``code_seen`` - code you reviewed against the model, as the tokens
+        ``mipiti-verify seen --output json`` lists. A judgment.
 
     The platform decides the consequence. Proposals are never applied on
     the agent's word, with one exception: a component change on a
@@ -7454,7 +7453,7 @@ async def reconcile_model(
             trust_boundary_ids?}, quote?, claim?, direction?, head_commit?}``
             with ``kind`` one of ``mechanism_named``, ``component_present``,
             ``component_absent``, ``forbidden_behavior``,
-            ``description_drift``. Empty/None sends no observations. A
+            ``description_drift``, ``code_seen``. Empty/None sends none. A
             ``description_drift`` carries ``direction`` (``code_does_more`` or
             ``code_does_less``) and either ``quote`` (a sentence of the
             description, verbatim) or ``claim`` (``{path, line?, quote}``: a
@@ -7466,8 +7465,8 @@ async def reconcile_model(
     component_id, name, changed_files, sample_paths, live_controls}],
     unmapped_paths[], unmapped_count, refresh_recommended},
     refine_suggested[{control_id, current_description, open_assumptions,
-    codebase_findings, next}], proposals[], findings[], ignored[{index,
-    reason}]}``.
+    codebase_findings, next}], proposals[], findings[], code_seen[],
+    ignored[{index, reason}]}``.
     """
     paths = _parse_path_list(changed_paths)
     parsed_obs: List[dict] = []
@@ -7967,6 +7966,44 @@ async def decide_drift_intent(
         return await _get_client().decide_drift_intent(
             model_id, finding_id, intent, control_id=control_id.strip(),
             head_commit=head_commit.strip(), note=note)
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
+@_judgment
+async def declare_code_baseline(
+    server_version: str,
+    model_id: str,
+    repo: str,
+    commit: str,
+    rationale: str = "",
+    evidence: str = "",
+) -> dict:
+    """Declare that the model describes the code at a commit: the code there,
+    in the model's current scope, then reads as seen (declared, not reviewed)
+    to ``mipiti-verify seen`` and to CI, which report only what changed
+    since. Mutating; a judgment (``code_baseline_declared``).
+
+    A model's first baseline is usually the main line's head once the person
+    agrees the model describes it. A component added or moved later is not
+    covered by an earlier baseline: its code is reviewed, or declared again.
+
+    A program's declaration is refused with 403 and an ``escalation_id``
+    unless the workspace's delegation policy names
+    ``code_baseline_declared``: do not retry; report it to the person.
+
+    Args:
+        model_id: ID of the threat model.
+        repo: The repository, as its remote URL or host/owner/name.
+        commit: The full commit id.
+        rationale: Why the model describes the code there.
+    """
+    if not commit.strip() or not repo.strip():
+        raise ToolError("name the repository and the commit.")
+    try:
+        return await _get_client().declare_code_baseline(
+            model_id, repo.strip(), commit.strip(), rationale=rationale)
     except Exception as exc:
         raise _api_error(exc) from exc
 
