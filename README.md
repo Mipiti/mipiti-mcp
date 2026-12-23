@@ -108,7 +108,7 @@ Mipiti takes no code, and no file path or line number in clear. Every place in y
 - **Run locally**, this package does it for you: give tools ordinary paths and lines, and they are encrypted before they are sent, and written out again in what the tools return. Assertions are also approved with your machine's approval key, so CI runs only what a listed approver sent. Text that names one of the repository's files is refused, with the name: cite the file in the field meant for it. The repository is the one holding `MIPITI_PROJECT_ROOT`, or the directory the server runs in.
 - **The hosted server** holds no key. In the repository, `uvx mipiti-verify cite <path>:<lines>` prints a citation to pass, `uvx mipiti-verify protect-json` encrypts and approves a whole request (`--model MODEL_ID` for assertions), and `uvx mipiti-verify open-json` writes out the paths in a result.
 
-## Tools (<!--MCP_TOOL_COUNT-->186<!--/MCP_TOOL_COUNT-->)
+## Tools (<!--MCP_TOOL_COUNT-->185<!--/MCP_TOOL_COUNT-->)
 
 ### Threat Modeling
 
