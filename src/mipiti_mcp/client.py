@@ -3639,6 +3639,14 @@ class MipitiClient:
             f"/api/models/{_seg(model_id)}/decisions", params=params or None,
         )
 
+    async def reconfirm_decision(self, model_id: str, decision_id: str,
+                                 rationale: str = "") -> dict:
+        """POST /api/models/{model_id}/decisions/{decision_id}/reconfirm: the
+        decision still holds, read against the code as it is now."""
+        return await self._post(
+            f"/api/models/{_seg(model_id)}/decisions/{_seg(decision_id)}/reconfirm",
+            {"rationale": rationale})
+
     # ------------------------------------------------------------------
     # Behavioural model
     # ------------------------------------------------------------------

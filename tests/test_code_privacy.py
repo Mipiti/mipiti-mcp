@@ -177,3 +177,33 @@ def test_every_types_encrypted_parameters_pass_its_declared_formats() -> None:
         assert KEYS.open_params(t.name, sealed) == params, t.name
         for name in ("file", "scope_file", "manifest"):
             assert name not in sealed or is_token(sealed[name]), (t.name, name)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_decision_is_taken_again_on_the_code_read_and_its_citation_leaves_encrypted(
+        repo) -> None:
+    route = respx.post(f"{API}/m1/decisions/D-1/reconfirm").mock(
+        return_value=httpx.Response(200, json={"model_id": "m1", "decision_id": "D-2",
+                                               "reconfirms": "D-1"}))
+    got = await server.reconfirm_decision(
+        server_version="x", model_id="m1", decision_id="D-1",
+        rationale="The limiter moved and still guards every sign-in.",
+        evidence=json.dumps([{"kind": "code", "path": "src/auth.py", "lines": "1"}]))
+    assert got["decision_id"] == "D-2"
+    sent = _sent(route)
+    [cited] = sent["citations"]
+    assert KEYS.open_cite(cited["cite"])["path"] == "src/auth.py"
+    assert cited["kind"] == "code" and "auth.py" not in json.dumps(sent)
+    assert sent["rationale"].startswith("The limiter moved")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_reconfirmation_kept_for_a_person_says_so(repo) -> None:
+    respx.post(f"{API}/m1/decisions/D-1/reconfirm").mock(
+        return_value=httpx.Response(403, json={"detail": {
+            "code": "needs_person", "message": "a person reconfirms it"}}))
+    with pytest.raises(ToolError, match="needs_person|a person reconfirms it"):
+        await server.reconfirm_decision(server_version="x", model_id="m1", decision_id="D-1",
+                                        rationale="Still holds.")

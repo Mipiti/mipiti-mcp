@@ -8155,8 +8155,10 @@ async def list_decisions(
 
     Returns ``{model_id, model_version, items[{id, decision, subject_kind,
     subject_id, outcome, principal_user_id, agent: null | {kind, client_id,
-    name}, policy_version, within_policy, rationale, created_at}], count,
-    total}``.
+    name}, policy_version, within_policy, rationale, created_at, code}],
+    count, total}``. ``code.status`` says what CI last found of the code the
+    decision cites: ``stands``, ``unchecked``, ``not_tracked`` (it cites
+    none) or ``needs_reconfirming`` (it changed: ``reconfirm_decision``).
     """
     try:
         return await _get_client().list_decisions(
@@ -8166,6 +8168,45 @@ async def list_decisions(
             decision=decision,
             limit=limit,
         )
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
+@_judgment
+async def reconfirm_decision(
+    server_version: str,
+    model_id: str,
+    decision_id: str,
+    rationale: str,
+    evidence: str = "",
+) -> dict:
+    """Take again a decision whose cited code CI found changed, because it
+    still holds for the code as it is now. Until then the decision counts
+    for nothing. Mutating: records a new decision; nothing is charged.
+
+    Read the code the decision cites first. Where the decision no longer
+    holds, do not call this: decide its subject anew with that subject's own
+    tool. The review queue lists what waits (``decision_code_changed``).
+
+    The same judgment as the decision was: 403 ``needs_person`` unless the
+    workspace delegates it, and it is not parked. 409 ``not_unconfirmed``
+    where the decision does not wait on this.
+
+    Args:
+        model_id: ID of the threat model.
+        decision_id: The decision, from the review queue's row or
+            ``list_decisions``.
+        rationale: Why it still holds, in your own words; never paste code.
+        evidence: Required of a program: at least one ``{"kind": "code",
+            "path", "lines"}`` of the code just read, which CI follows from
+            here on.
+
+    Returns ``{model_id, decision_id, reconfirms, code}``: the new decision
+    and the one it takes again.
+    """
+    try:
+        return _dump(await _get_client().reconfirm_decision(model_id, decision_id, rationale))
     except Exception as exc:
         raise _api_error(exc) from exc
 
