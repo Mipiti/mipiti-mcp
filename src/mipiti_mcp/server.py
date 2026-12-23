@@ -4315,6 +4315,13 @@ async def submit_assertions(
     resulting state with ``get_functional_coverage`` or ``get_sufficiency``
     (``functional_test_id``).
 
+    Each is approved for your CI as evidence for what it is submitted to,
+    with the text that has now. The locally run package does it. On the
+    hosted server, run ``mipiti-verify protect-json`` over
+    ``{"evidence_for": {"id", "text"}, "assertions": [...]}``, the id and
+    text of the control, assumption or test, and submit the assertions it
+    prints.
+
     Each object carries ``type``, ``params``, ``description``, ``repo`` and
     optionally ``covers`` (top-level, never inside ``params``): the
     objective id (``CO-NN``) or clause ids (``cls_`` + 12 hex, named by

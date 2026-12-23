@@ -66,7 +66,8 @@ class StreamStopped(RuntimeError):
         super().__init__(event.get("message") or "Unknown error")
         self.event = event
 
-from .protect import Repository, seal_request
+from .code_refs import RefError
+from .protect import EVIDENCE_FOR, Repository, seal_request
 from .types import (
     ChatResponse,
     ComplianceFramework,
@@ -2866,6 +2867,24 @@ class MipitiClient:
     # Assertions & Verification
     # ------------------------------------------------------------------
 
+    async def _evidence(
+        self, assertions: list[dict], subject: str, read: Callable[[], Awaitable[dict]],
+    ) -> dict:
+        """The body submitting ``assertions`` as evidence for ``subject``.
+        Where this machine approves them, it says what they are evidence for
+        and the text of that now, which the approval covers and which is not
+        sent (``protect.EVIDENCE_FOR``)."""
+        body: dict[str, Any] = {"assertions": assertions}
+        if self.repository is not None:
+            held = await read()
+            # A control and an assumption are read beside their model's version.
+            held = held.get("control") or held.get("assumption") or held
+            if not held.get("description"):
+                raise RefError(f"The text of {subject} could not be read, so nothing was "
+                               "approved as evidence for it. Try again.")
+            body[EVIDENCE_FOR] = {"id": subject, "text": str(held["description"])}
+        return body
+
     async def submit_assertions(
         self, model_id: str, assertions: list[dict],
         control_id: str = "", assumption_id: str = "",
@@ -2878,7 +2897,10 @@ class MipitiClient:
             url = f"/api/models/{_seg(model_id)}/assumptions/{_seg(assumption_id)}/assertions"
         else:
             url = f"/api/models/{_seg(model_id)}/controls/{_seg(control_id)}/assertions"
-        data = await self._post(url, {"assertions": assertions})
+        data = await self._post(url, await self._evidence(
+            assertions, control_id or assumption_id,
+            lambda: self.get_assumption(model_id, assumption_id) if assumption_id
+            else self.get_control(model_id, control_id)))
         if isinstance(data, list):
             return SubmitAssertionsResult(assertions=data)
         return SubmitAssertionsResult.model_validate(data)
@@ -3296,7 +3318,8 @@ class MipitiClient:
     ) -> dict:
         return await self._post(
             f"/api/models/{_seg(model_id)}/functional-tests/{_seg(functional_test_id)}/assertions",
-            {"assertions": assertions},
+            await self._evidence(assertions, functional_test_id, lambda: self._get(
+                f"/api/models/{_seg(model_id)}/functional-tests/{_seg(functional_test_id)}")),
         )
 
     async def suggest_functional_test_mappings(

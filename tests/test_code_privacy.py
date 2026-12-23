@@ -16,7 +16,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from mipiti_mcp import server
-from mipiti_mcp.approvals import Approver, problem
+from mipiti_mcp.approvals import Approver, problem, tie_problem
 from mipiti_mcp.assertion_types import ASSERTION_TYPES, validate_param_formats
 from mipiti_mcp.client import CLIENT_HEADER, MipitiClient
 from mipiti_mcp.code_refs import PathKey, PathKeys, is_token
@@ -56,6 +56,9 @@ def _sent(route) -> dict:
 async def test_assertions_leave_encrypted_and_approved(repo) -> None:
     route = respx.post(f"{API}/m1/controls/CTRL-01/assertions").mock(
         return_value=httpx.Response(200, json={"assertions": []}))
+    respx.get(f"{API}/m1/controls/CTRL-01").mock(return_value=httpx.Response(
+        200, json={"model_id": "m1", "model_version": 1, "control": {
+            "id": "CTRL-01", "description": "Logins check the password."}}))
     await server.submit_assertions(
         server_version="x", model_id="m1", control_id="CTRL-01",
         assertions_json=json.dumps([{
@@ -66,6 +69,9 @@ async def test_assertions_leave_encrypted_and_approved(repo) -> None:
         "file": "src/auth.py", "name": "login"}
     assert problem(sent["approval"], APPROVERS, "m1", sent["type"], sent["params"],
                    sent["description"]) == ""
+    # The approval covers the control it was submitted for and its text now.
+    assert tie_problem(sent["approval"], "CTRL-01", "Logins check the password.") == ""
+    assert set(_sent(route)) == {"assertions"}
     assert route.calls.last.request.headers[CLIENT_HEADER].startswith("mipiti-mcp/")
 
 
