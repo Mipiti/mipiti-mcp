@@ -24,7 +24,7 @@ def test_the_instructions_fit_a_client_and_send_the_agent_to_the_playbook(tier, 
         "agent needs before its first call belongs in the platform's guide.")
     assert "`get_review_playbook`" in text and "`refine_threat_model`" in text
     assert "never paste code into an answer" in text
-    assert "only as `{path, lines, digest}`" in text
+    assert "no file path or line number in clear" in text
 
 
 def test_the_package_carries_no_guide():

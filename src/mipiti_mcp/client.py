@@ -11,6 +11,7 @@ import os
 import re
 import time
 import uuid
+from importlib import metadata
 from typing import Any, Awaitable, Callable, Iterator, Optional
 from urllib.parse import quote, unquote
 
@@ -65,6 +66,7 @@ class StreamStopped(RuntimeError):
         super().__init__(event.get("message") or "Unknown error")
         self.event = event
 
+from .protect import Repository, seal_request
 from .types import (
     ChatResponse,
     ComplianceFramework,
@@ -110,6 +112,16 @@ DEFAULT_API_URL = "https://api.mipiti.io"
 
 CITATIONS_FIELD = "citations"
 REVIEW_RUN_HEADER = "Mipiti-Review-Run"
+#: Names the package and version a request comes from, so the platform can
+#: tell one too old for it which to install.
+CLIENT_HEADER = "X-Mipiti-Client"
+
+
+def _client_name() -> str:
+    try:
+        return f"mipiti-mcp/{metadata.version('mipiti-mcp')}"
+    except metadata.PackageNotFoundError:  # run from a source tree
+        return "mipiti-mcp/0"
 
 _evidence: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar(
     "mipiti_evidence", default=None)
@@ -260,6 +272,11 @@ class MipitiClient:
         #: Polls a write the API answered as a job (``_settle_job``); the
         #: client's own (``_poll_job``) where the server installs none.
         self.job_waiter: JobWaiter | None = None
+        #: The repository the requests are about, read anew for each: where it
+        #: is set, no request leaves with a clear path in it (``_sealed``).
+        #: Never set on the hosted server, which holds no key and reads no
+        #: files: what its callers send is encrypted already.
+        self.repository: Callable[[], Repository] | None = None
         #: Names the credential's held runs without keeping the credential.
         credential = json.dumps(sorted((auth_headers or {"X-API-Key": self.api_key}).items()))
         self._credential = hashlib.sha256(credential.encode("utf-8")).hexdigest()
@@ -325,6 +342,7 @@ class MipitiClient:
             # (source_system="mcp") instead of defaulting to "web". Uses
             # setdefault so an explicit caller-supplied value is preserved.
             headers.setdefault("X-Mipiti-Source-System", "mcp")
+            headers.setdefault(CLIENT_HEADER, _client_name())
             self._client = _GuardedClient(
                 base_url=self.api_url,
                 headers=headers,
@@ -334,6 +352,24 @@ class MipitiClient:
                 event_hooks={"request": [self._on_request]},
             )
         return self._client
+
+    async def _sealed(self, body: Any, path: str) -> Any:
+        """``body`` as it may leave this machine: every place in the code
+        encrypted with the repository's key, every assertion approved with
+        this machine's. ``ValueError`` where one cannot be."""
+        if self.repository is None or body is None:
+            return body
+        m = _MODEL_PATH.search(path)
+
+        def seal() -> Any:
+            repository = self.repository()
+            try:
+                return seal_request(body, repository, unquote(m.group(1)) if m else "")
+            except ValueError as e:
+                raise ValueError(
+                    f"{e}. Nothing was sent. (The repository is {repository.root}; "
+                    "MIPITI_PROJECT_ROOT names another.)") from e
+        return await asyncio.to_thread(seal)
 
     async def close(self) -> None:
         if self._client and not self._client.is_closed:
@@ -355,9 +391,13 @@ class MipitiClient:
         *,
         json: Any = None,
         params: Any = None,
+        as_is: bool = False,
     ) -> httpx.Response:
         """Send a mutating HTTP request with an Idempotency-Key header and
         automatic retry on transient errors.
+
+        The body leaves encrypted (``_sealed``), unless it is ``as_is``: an
+        archive the platform itself wrote.
 
         A fresh UUID is generated once per logical call. All retry attempts
         within this call reuse the same key so the server-side idempotency
@@ -382,6 +422,8 @@ class MipitiClient:
             if not isinstance(json, dict) or method == "DELETE":
                 raise ValueError(f"{method} {path} has no JSON object body to carry evidence in")
             json = {**json, CITATIONS_FIELD: cited}
+        if not as_is:
+            json = await self._sealed(json, path)
         client = self._get_client()
         last_exc: Exception | None = None
         for attempt in range(len(_RETRY_BACKOFFS) + 1):
@@ -451,9 +493,11 @@ class MipitiClient:
 
     async def _post(self, path: str, body: dict | None = None, **kwargs: Any) -> Any:
         params = kwargs.pop("params", None)
+        as_is = kwargs.pop("as_is", False)
         if kwargs:
             raise TypeError(f"Unexpected kwargs for _post: {list(kwargs)}")
-        resp = await self._request_with_idempotency("POST", path, json=body, params=params)
+        resp = await self._request_with_idempotency("POST", path, json=body, params=params,
+                                                    as_is=as_is)
         resp.raise_for_status()
         return resp.json()
 
@@ -543,6 +587,7 @@ class MipitiClient:
             body["resume"] = True
         if resume_job:
             body["resume_job"] = resume_job
+        body = await self._sealed(body, "")
 
         # Generate a fresh Idempotency-Key for this stream request. The
         # streaming endpoint handles caching directly (the global middleware
@@ -1001,7 +1046,7 @@ class MipitiClient:
         """
         return await self._post(
             "/api/models/import",
-            {"envelope": envelope, "workspace_id": workspace_id},
+            {"envelope": envelope, "workspace_id": workspace_id}, as_is=True,
         )
 
     async def get_import_place(self) -> dict:
@@ -3338,21 +3383,21 @@ class MipitiClient:
     async def reconcile_model(
         self,
         model_id: str,
-        changed_paths: list[str],
+        changed: dict | None = None,
         repo_url: str = "",
         observations: list[dict] | None = None,
     ) -> dict:
         """POST /api/models/{model_id}/reconcile.
 
-        Sends the paths that changed since the model's recorded commit plus
-        the agent's observations about the code; the server maps paths to
-        components, sorts the observations into buckets, and returns the
+        Sends how many files changed in each component since a commit
+        (``mipiti-verify changed``) plus the agent's observations about the
+        code; the server sorts the observations into buckets and returns the
         outcome envelope verbatim.
         """
         return await self._post(
             f"/api/models/{_seg(model_id)}/reconcile",
             {
-                "changed_paths": list(changed_paths),
+                "changed": changed,
                 "repo_url": repo_url,
                 "observations": list(observations or []),
             },

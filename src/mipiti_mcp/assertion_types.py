@@ -476,7 +476,8 @@ _ALLOWLIST = ParamSpec(
     # refused where it is written, instead of by a check that cannot place it.
     # Zero padding is accepted because the run accepts it: refusing here what
     # the honoured route allows is the same divergence in the other direction.
-    key_patterns=(("site", r"0*[1-9][0-9]*$"),),
+    # The platform receives it encrypted, as it does every place in the code.
+    key_patterns=(("site", r"(?:0*[1-9][0-9]*|mp1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{16,})$"),),
 )
 _WRAPPERS = ParamSpec(
     "wrappers",

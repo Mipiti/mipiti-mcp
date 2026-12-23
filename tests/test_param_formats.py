@@ -410,7 +410,14 @@ def test_the_published_schema_carries_the_key_constraint():
     param = next(
         p for p in _schema_params(spec.name) if p["name"] == "allowlist"
     )
-    assert param["item_schema"]["key_patterns"]["site"] == r"0*[1-9][0-9]*$"
+    published = param["item_schema"]["key_patterns"]["site"]
+    assert published == dict(next(p for p in spec.params if p.name == "allowlist")
+                             .key_patterns)["site"]
+    # A line, or the line encrypted; never a symbol.
+    for good in ("42", "007", "mp1.0a1b2c3d." + "A" * 16):
+        assert re.match(published, good), good
+    for bad in ("0", "render", "mp1.x", "42 "):
+        assert not re.match(published, bad), bad
 
 
 def _schema_params(type_name):

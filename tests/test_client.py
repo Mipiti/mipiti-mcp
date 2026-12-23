@@ -2063,13 +2063,14 @@ async def test_reconcile_model_sends_body(mock_env: None) -> None:
     )
     client = MipitiClient()
     obs = [{"kind": "component_absent", "subject_id": "C1"}]
+    counts = {"since": "ab" * 20, "files": 3, "in_none": 1, "components": {"C1": 2}}
     result = await client.reconcile_model(
-        "tm-001", ["a.py", "b.py"], repo_url="https://github.com/org/repo", observations=obs,
+        "tm-001", counts, repo_url="https://github.com/org/repo", observations=obs,
     )
     assert route.calls.last.request.method == "POST"
     body = json.loads(route.calls.last.request.content)
     assert body == {
-        "changed_paths": ["a.py", "b.py"],
+        "changed": counts,
         "repo_url": "https://github.com/org/repo",
         "observations": obs,
     }
