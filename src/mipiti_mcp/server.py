@@ -2912,7 +2912,8 @@ async def edit_evidence(
         type: add — "code", "test", "config", "document" or "link" (default
             "code").
         label: add — human-readable description of the item (required).
-        url: add — optional file path or URL pointing at the artifact.
+        url: for add, an optional link to the artifact, never a file of the
+            repository: cite code in an assertion instead.
         evidence_index: remove — zero-based position of the item in the
             control's ``evidence`` array (read it with
             ``get_controls(control_id=...)``; default 0, the first item).

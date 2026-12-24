@@ -397,8 +397,8 @@ class MipitiClient:
         """Send a mutating HTTP request with an Idempotency-Key header and
         automatic retry on transient errors.
 
-        The body leaves encrypted (``_sealed``), unless it is ``as_is``: an
-        archive the platform itself wrote.
+        The body and the query leave encrypted (``_sealed``), unless they are
+        ``as_is``: an archive the platform itself wrote.
 
         A fresh UUID is generated once per logical call. All retry attempts
         within this call reuse the same key so the server-side idempotency
@@ -425,6 +425,7 @@ class MipitiClient:
             json = {**json, CITATIONS_FIELD: cited}
         if not as_is:
             json = await self._sealed(json, path)
+            params = await self._sealed(params or None, path)
         client = self._get_client()
         last_exc: Exception | None = None
         for attempt in range(len(_RETRY_BACKOFFS) + 1):
@@ -436,7 +437,9 @@ class MipitiClient:
                 elif method == "PUT":
                     resp = await client.put(path, json=json, params=params, headers=headers)
                 elif method == "DELETE":
-                    resp = await client.delete(path, params=params, headers=headers)
+                    # httpx's ``delete`` takes no body.
+                    resp = await client.request("DELETE", path, json=json, params=params,
+                                                headers=headers)
                 else:
                     raise ValueError(f"Unsupported method for idempotent retry: {method}")
             except _TRANSIENT_EXCEPTIONS as exc:
@@ -518,11 +521,11 @@ class MipitiClient:
         resp.raise_for_status()
         return resp.json()
 
-    async def _delete(self, path: str, **kwargs: Any) -> Any:
+    async def _delete(self, path: str, body: dict | None = None, **kwargs: Any) -> Any:
         params = kwargs.pop("params", None)
         if kwargs:
             raise TypeError(f"Unexpected kwargs for _delete: {list(kwargs)}")
-        resp = await self._request_with_idempotency("DELETE", path, params=params)
+        resp = await self._request_with_idempotency("DELETE", path, json=body, params=params)
         resp.raise_for_status()
         if resp.status_code == 204:
             return None
@@ -2225,7 +2228,7 @@ class MipitiClient:
     ) -> DeleteControlResult:
         data = await self._delete(
             f"/api/models/{_seg(model_id)}/controls/{_seg(control_id)}",
-            params={"reason": reason} if reason else {},
+            {"reason": reason} if reason else None,
         )
         return DeleteControlResult.model_validate(data)
 

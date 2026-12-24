@@ -115,6 +115,61 @@ async def test_text_naming_a_file_is_refused_and_nothing_is_sent(repo) -> None:
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_the_reason_of_a_removal_is_checked_as_any_text_is(repo) -> None:
+    route = respx.delete(f"{API}/m1/controls/CTRL-01").mock(
+        return_value=httpx.Response(200, json={"deleted": True, "control_id": "CTRL-01"}))
+    with pytest.raises(ToolError, match="names a file of the repository.*Nothing was sent"):
+        await server.delete_control(server_version="x", model_id="m1", control_id="CTRL-01",
+                                    reason="Covered by src/auth.py now.")
+    assert not route.called
+    await server.delete_control(server_version="x", model_id="m1", control_id="CTRL-01",
+                                reason="Covered by the sign-in check now.")
+    assert _sent(route) == {"reason": "Covered by the sign-in check now."}
+    with pytest.raises(ValueError, match="names a file of the repository"):
+        await server._get_client()._delete("/api/models/m1/controls/CTRL-01",
+                                           params={"reason": "Covered by src/auth.py now."})
+    assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_file_is_told_however_it_is_written_and_while_it_is_new(repo) -> None:
+    """A path from the disk's root, one a line or a revision is joined to, a
+    file git does not hold yet, and one of a submodule."""
+    inner = repo.parent / "inner"
+    inner.mkdir()
+    (inner / "lib").mkdir()
+    (inner / "lib" / "held.py").write_text("h = 1\n")
+    git = ("git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+           "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always")
+    for args in (["-C", str(inner), "init", "-q"], ["-C", str(inner), "add", "-A"],
+                 ["-C", str(inner), "commit", "-qm", "i"],
+                 ["-C", str(repo), "submodule", "add", "-q", str(inner), "vendor/inner"]):
+        subprocess.run([*git, *args], check=True)
+    (repo / "src" / "fresh.py").write_text("f = 1\n")
+    route = respx.post(f"{API}/m1/findings")
+    for named in (str(repo / "src" / "auth.py"), "src/auth.py:12:5", "HEAD:src/auth.py",
+                  "src/fresh.py", "vendor/inner/lib/held.py"):
+        with pytest.raises(ToolError, match="names a file of the repository"):
+            await server.submit_findings(
+                server_version="x", model_id="m1", findings_json=json.dumps([
+                    {"control_id": "CTRL-01", "title": "Gap", "description": f"In {named}."}]))
+    assert not route.called
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_reference_cut_short_is_refused_with_why(repo) -> None:
+    route = respx.post(f"{API}/m1/components")
+    token = KEYS.seal_path("src/auth.py")
+    for cut in (token[:-n] for n in range(1, 5)):
+        with pytest.raises(ToolError, match="Nothing was sent"):
+            await server.add_component(server_version="x", model_id="m1", name="A", path=cut)
+    assert not route.called
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_no_field_of_an_assertion_sends_a_path(repo) -> None:
     route = respx.post(f"{API}/m1/controls/CTRL-01/assertions")
     respx.get(f"{API}/m1/controls/CTRL-01").mock(return_value=httpx.Response(
