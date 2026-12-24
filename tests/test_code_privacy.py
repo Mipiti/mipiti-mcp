@@ -73,6 +73,25 @@ async def test_assertions_leave_encrypted_and_approved(repo) -> None:
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_a_machine_the_repository_does_not_list_submits_nothing(repo) -> None:
+    """CI would run nothing it approved, so nothing is sent, and the agent is
+    told how the machine is listed."""
+    (repo / ".mipiti" / "approvers").write_text("# nobody yet\n")
+    route = respx.post(f"{API}/m1/controls/CTRL-01/assertions")
+    respx.get(f"{API}/m1/controls/CTRL-01").mock(return_value=httpx.Response(
+        200, json={"model_id": "m1", "model_version": 1, "control": {
+            "id": "CTRL-01", "description": "Logins check the password."}}))
+    with pytest.raises(ToolError, match="does not list this machine's key.*mipiti-verify init"):
+        await server.submit_assertions(
+            server_version="x", model_id="m1", control_id="CTRL-01",
+            assertions_json=json.dumps([{
+                "type": "function_exists", "params": {"file": "src/auth.py", "name": "login"},
+                "description": "Login checks the password.", "repo": "acme/app"}]))
+    assert not route.called
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_findings_components_tests_and_evidence_leave_encrypted(repo) -> None:
     findings = respx.post(f"{API}/m1/findings").mock(
         return_value=httpx.Response(200, json=[]))
