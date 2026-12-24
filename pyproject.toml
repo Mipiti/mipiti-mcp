@@ -22,7 +22,7 @@ dependencies = [
     "fastmcp>=3.4.10",  # security floor: <3.4.10 carries GHSA-7xgj-8392-5q4r
     "httpx>=0.27",
     "httpx-sse>=0.4",
-    # The operating system's keychain, where a machine's approval key is kept
+    # The operating system's keychain, where a machine's secret is kept
     # (mipiti_mcp.machine_keys).
     "keyring>=25",
     "pydantic>=2",

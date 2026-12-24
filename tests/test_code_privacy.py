@@ -11,7 +11,6 @@ import subprocess
 import httpx
 import pytest
 import respx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
@@ -21,26 +20,23 @@ from mipiti_mcp.assertion_types import ASSERTION_TYPES, validate_param_formats
 from mipiti_mcp.client import CLIENT_HEADER, MipitiClient
 from mipiti_mcp.code_refs import PathKey, PathKeys, is_token
 
+from .repository_keys import APPROVAL_PUBLIC, KEYS, set_up
+
 API = "https://test.api.mipiti.io/api/models"
-KEYS = PathKeys((PathKey(bytes(range(64))),))
-PRIVATE = Ed25519PrivateKey.from_private_bytes(b"\x07" * 32)
-APPROVERS = [Approver("dev", PRIVATE.public_key().public_bytes_raw())]
+APPROVERS = [Approver("dev", APPROVAL_PUBLIC)]
 SECRET_WORDS = ("auth.py", "src/", "3-5", "billing")
 
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch, mock_env):
-    """A git repository with a path key, on a machine with an approval key."""
+    """A git repository with a path key, on a machine that holds it."""
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "auth.py").write_text("a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n")
-    (tmp_path / ".mipiti").mkdir()
-    (tmp_path / ".mipiti" / "path-key").write_text(
-        "v1:" + base64.b64encode(KEYS.keys[0].raw).decode() + "\n")
+    set_up(tmp_path, monkeypatch)
     for args in (["init", "-q"], ["remote", "add", "origin", "git@github.com:Acme/App.git"],
                  ["add", "-A"]):
         subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
     monkeypatch.setenv("MIPITI_PROJECT_ROOT", str(tmp_path / "src"))
-    monkeypatch.setenv("MIPITI_APPROVAL_KEY", base64.b64encode(b"\x07" * 32).decode())
     monkeypatch.setattr(server, "_default_client", None)
     return tmp_path
 
@@ -129,6 +125,16 @@ async def test_a_repository_without_a_key_sends_no_path_and_says_what_to_run(rep
     # A request that names no place needs none.
     await server.add_component(server_version="x", model_id="m1", name="A")
     assert route.called
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_machine_the_path_key_is_not_given_sends_no_path(repo, monkeypatch) -> None:
+    monkeypatch.setenv("MIPITI_MACHINE_KEY", base64.b64encode(b"\x07" * 64).decode())
+    route = respx.post(f"{API}/m1/components")
+    with pytest.raises(ToolError, match="does not list this machine.*Nothing was sent"):
+        await server.add_component(server_version="x", model_id="m1", name="A", path="src")
+    assert not route.called
 
 
 @pytest.mark.asyncio

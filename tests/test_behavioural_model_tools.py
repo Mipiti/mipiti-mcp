@@ -4,7 +4,6 @@ judgment surfaces its escalation, and the published text says what an agent
 must do with an estimate or a possible threat."""
 
 import asyncio
-import base64
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -16,6 +15,8 @@ from fastmcp.exceptions import ToolError
 from mipiti_mcp import server
 from mipiti_mcp.client import MipitiClient
 from mipiti_mcp.server import build_instructions
+
+from .repository_keys import set_up
 
 BASE = "https://test.api.mipiti.io/api/models/tm-1/behavioural-model"
 
@@ -2189,9 +2190,7 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "auth.py").write_text("\n".join(["import os", ""] + CITED) + "\n")
     (tmp_path / ".env").write_text("SECRET=hunter2\n")
-    (tmp_path / ".mipiti").mkdir()
-    (tmp_path / ".mipiti" / "path-key").write_text(
-        "v1:" + base64.b64encode(bytes(range(64))).decode() + "\n")
+    set_up(tmp_path, monkeypatch)
     monkeypatch.setenv("MIPITI_PROJECT_ROOT", str(tmp_path))
     # The locally run server's own client, made anew for this environment.
     monkeypatch.setattr(server, "_default_client", None)

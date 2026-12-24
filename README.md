@@ -103,9 +103,9 @@ It replaces only a copy it wrote, and refuses to overwrite any other file.
 
 ### Paths and code
 
-Mipiti takes no code, and no file path or line number in clear. Every place in your code is encrypted with a key your repository holds (`.mipiti/path-key`, made by [`mipiti-verify init`](https://github.com/Mipiti/mipiti-verify)), which Mipiti never receives.
+Mipiti takes no code, and no file path or line number in clear. Every place in your code is encrypted with your repository's path key, which Mipiti never receives. The repository commits it only encrypted, a copy for each machine listed in `.mipiti/path-key`: run [`mipiti-verify init`](https://github.com/Mipiti/mipiti-verify) once on each machine, and commit the line it adds.
 
-- **Run locally**, this package does it for you: give tools ordinary paths and lines, and they are encrypted before they are sent, and written out again in what the tools return. Assertions are also approved with your machine's approval key, so CI runs only what a listed approver sent. Text that names one of the repository's files is refused, with the name: cite the file in the field meant for it. The repository is the one holding `MIPITI_PROJECT_ROOT`, or the directory the server runs in.
+- **Run locally**, this package does it for you: give tools ordinary paths and lines, and they are encrypted before they are sent, and written out again in what the tools return. Assertions are also approved with your machine's key, so CI runs only what a listed approver sent. Text that names one of the repository's files is refused, with the name: cite the file in the field meant for it. The repository is the one holding `MIPITI_PROJECT_ROOT`, or the directory the server runs in.
 - **The hosted server** holds no key. In the repository, `uvx mipiti-verify cite <path>:<lines>` prints a citation to pass, `uvx mipiti-verify protect-json` encrypts and approves a whole request (for assertions, add `--model MODEL_ID`, and `"evidence_for": {"id", "text"}` beside them: the control and its text), and `uvx mipiti-verify open-json` writes out the paths in a result.
 
 ## Tools (<!--MCP_TOOL_COUNT-->185<!--/MCP_TOOL_COUNT-->)
