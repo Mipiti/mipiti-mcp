@@ -18,7 +18,7 @@ from mipiti_mcp import server
 from mipiti_mcp.approvals import Approver, problem, tie_problem
 from mipiti_mcp.assertion_types import ASSERTION_TYPES, validate_param_formats
 from mipiti_mcp.client import CLIENT_HEADER, MipitiClient
-from mipiti_mcp.code_refs import PathKey, PathKeys, is_token
+from mipiti_mcp.code_refs import TOKEN, PathKey, PathKeys, is_token
 
 from .repository_keys import APPROVAL_PUBLIC, KEYS, set_up
 
@@ -43,7 +43,9 @@ def repo(tmp_path, monkeypatch, mock_env):
 
 def _sent(route) -> dict:
     raw = route.calls.last.request.content.decode()
-    assert not [w for w in SECRET_WORDS if w in raw], raw
+    # A reference is random text: any three characters may stand in one.
+    clear = TOKEN.sub("", raw)
+    assert not [w for w in SECRET_WORDS if w in clear], raw
     return json.loads(raw)
 
 
@@ -254,7 +256,7 @@ async def test_results_are_written_out_locally_and_left_as_they_are_when_hosted(
     async with Client(server.mcp) as client:
         got = await client.call_tool("get_unconfirmed_answers", args)
     want = {"spans": [{"cite": {"path": "src/auth.py", "lines": "3-5", "digest": "ab" * 32},
-                       "found": foreign}], "note": "moved from src/old.py"}
+                       "found": foreign}], "note": spans["note"]}
     assert got.structured_content == want
     assert json.loads(got.content[0].text) == want
 

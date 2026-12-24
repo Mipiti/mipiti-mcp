@@ -14,6 +14,7 @@ from fastmcp.exceptions import ToolError
 
 from mipiti_mcp import server
 from mipiti_mcp.client import MipitiClient
+from mipiti_mcp.code_refs import TOKEN
 from mipiti_mcp.server import build_instructions
 
 from .repository_keys import set_up
@@ -2232,8 +2233,9 @@ async def test_a_cite_is_hashed_and_encrypted_before_it_is_sent(mock_env: None, 
         answers=json.dumps([{"question_id": "q1", "disposition": "as_stated",
                              "cites": [{"path": "src/auth.py", "lines": "3-5"}]}]))
     assert _opened_cites(route) == [cited]
-    sent = route.calls.last.request.content.decode()
-    assert not [w for w in ("raise Denied", "auth.py", "3-5", CITED_DIGEST) if w in sent]
+    # A reference is random text: any three characters may stand in one.
+    clear = TOKEN.sub("", route.calls.last.request.content.decode())
+    assert not [w for w in ("raise Denied", "auth.py", "3-5", CITED_DIGEST) if w in clear]
     # One encrypted already (`mipiti-verify cite`) is sent as it is, and one
     # that carries its digest is not read again.
     token = _body(route)["answers"][0]["cites"][0]
