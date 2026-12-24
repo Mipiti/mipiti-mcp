@@ -115,6 +115,24 @@ async def test_text_naming_a_file_is_refused_and_nothing_is_sent(repo) -> None:
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_no_field_of_an_assertion_sends_a_path(repo) -> None:
+    route = respx.post(f"{API}/m1/controls/CTRL-01/assertions")
+    respx.get(f"{API}/m1/controls/CTRL-01").mock(return_value=httpx.Response(
+        200, json={"model_id": "m1", "model_version": 1, "control": {
+            "id": "CTRL-01", "description": "Logins check the password."}}))
+    held = {"type": "file_contains", "description": "It checks.", "repo": "acme/app",
+            "params": {"file": "src/auth.py", "pattern": "check"}}
+    for more in ({"note": "see src/auth.py"},
+                 {"params": {**held["params"], "pattern": r"python src/auth\.py$"}}):
+        with pytest.raises(ToolError, match="src/auth.py"):
+            await server.submit_assertions(
+                server_version="x", model_id="m1", control_id="CTRL-01",
+                assertions_json=json.dumps([{**held, **more}]))
+    assert not route.called
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_a_repository_without_a_key_sends_no_path_and_says_what_to_run(repo) -> None:
     (repo / ".mipiti" / "path-key").unlink()
     route = respx.post(f"{API}/m1/components").mock(
