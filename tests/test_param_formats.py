@@ -14,6 +14,8 @@ from mipiti_mcp.assertion_types import (
     SINK_KINDS,
     describe_types,
     missing_required_params,
+    undeclared_errors,
+    undeclared_params,
     validate_param_formats,
 )
 
@@ -257,6 +259,34 @@ def test_an_unpublished_type_requires_nothing():
     assert missing_required_params("file_exists", None) == [
         "Missing required param 'file' for type 'file_exists'"
     ]
+
+
+def test_every_declared_param_is_accepted():
+    for t in ASSERTION_TYPES:
+        assert undeclared_params(t.name, {p.name: "x" for p in t.params}) == [], t.name
+    # Refused in words of its own, and nothing to refuse of an unknown type.
+    assert undeclared_params("file_exists", {"file": "a.py", "covers": ["CO-01"]}) == []
+    assert undeclared_params("no_such_type", {"file": "a.py"}) == []
+
+
+def test_a_param_the_type_does_not_declare_is_refused_without_its_value():
+    errors = undeclared_errors("file_exists", {"file": "a.py", "notes": "src/secret/place.py"})
+    assert errors == ["Type 'file_exists' takes no param 'notes'"]
+
+
+async def test_submit_refuses_an_undeclared_param_before_sending(monkeypatch):
+    from fastmcp.exceptions import ToolError
+
+    from mipiti_mcp import server
+
+    called = []
+    monkeypatch.setattr(server, "_get_client", lambda: called.append(1))
+    body = json.dumps([{"type": "file_exists", "params": {"file": "a.py", "notes": "b"},
+                        "repo": "o/r"}])
+    with pytest.raises(ToolError, match="takes no param 'notes'"):
+        await server.submit_assertions(
+            server_version="x", model_id="m", assertions_json=body, control_id="c")
+    assert called == []
 
 
 async def test_submit_refuses_an_incomplete_submission_before_sending(monkeypatch):

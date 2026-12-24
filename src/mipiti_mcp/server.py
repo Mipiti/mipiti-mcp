@@ -4273,7 +4273,11 @@ def _refuse_malformed(assertions: list, *, covers_accepted: bool = True) -> None
     well-formed in every value it carries, so only the absence check catches
     it, and it is caught where the caller can still edit the submission.
     """
-    from .assertion_types import missing_required_params, validate_param_formats
+    from .assertion_types import (
+        missing_required_params,
+        undeclared_errors,
+        validate_param_formats,
+    )
 
     errors: list[str] = []
     for a in assertions:
@@ -4283,6 +4287,7 @@ def _refuse_malformed(assertions: list, *, covers_accepted: bool = True) -> None
         type_name = str(a.get("type", ""))
         errors.extend(missing_required_params(type_name, params))
         errors.extend(validate_param_formats(type_name, params))
+        errors.extend(undeclared_errors(type_name, params))
         if isinstance(params, dict) and "covers" in params:
             # Inside params a binding would ride the dedup key and change the
             # assertion's identity, so the same declaration would name a
