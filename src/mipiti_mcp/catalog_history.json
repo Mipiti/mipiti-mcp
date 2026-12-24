@@ -7692,7 +7692,7 @@
    "update_threat_model": "67e255ba85f3697b3e08fcab9b3ca2cf809b3574da50adaf27b42aa0f14dc084"
   }
  },
- "b785166aff9a199d": {
+ "b98d2a836bea0efa": {
   "instructions": "ce0c71fdc1e44a3cae14c0023a8c5037afb6e47acf13a70ad3064f993c81171c",
   "tools": {
    "accept_behavioural_link_proposals": "3caf5709dbc433f15cf3f09b27224882ef34db9785d6b00824f2109aa7c02cad",
@@ -7836,7 +7836,7 @@
    "recompute_verdicts": "04574dfe531006c471bf3c975f0a14ccfa5925f0efc828ce30d1d51b4e81314b",
    "reconcile_model": "aa5cc4537b4e09d30a3c107bece6b6b9181cc85a2e4e0a6bdce0e071c81366e1",
    "reconfirm_behavioural_answer": "25865cc3012decee29a56fc19b2aa278681d57af6cdc2e2f334084533c6a715d",
-   "reconfirm_decision": "a8313de0e3a481b9f111e4ca7818836b69d6952425de4ce8a4bd881d36538ec9",
+   "reconfirm_decision": "000a7f9572c30944f3391ddd41fa1699028048dc3148d988bab1507db44791c4",
    "reevaluate_threat_model_factors": "73490f57bdd2daeaa468402537b3ab0aea90687f744a7bf8d54dff3ca76b0fb8",
    "refine_control": "c40bec1f177b7d2747e785a927fb966de3c79c2771935d359d6b315a3fb101c1",
    "refine_threat_model": "5c94b3bfd8d4d7a6db87f4cfc139c392e60f0a2a991a92450d72d04049e363ff",

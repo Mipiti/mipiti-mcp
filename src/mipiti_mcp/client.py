@@ -3666,12 +3666,12 @@ class MipitiClient:
         )
 
     async def reconfirm_decision(self, model_id: str, decision_id: str,
-                                 rationale: str = "") -> dict:
-        """POST /api/models/{model_id}/decisions/{decision_id}/reconfirm: the
-        decision still holds, read against the code as it is now."""
+                                 rationale: str = "", holds: bool = True) -> dict:
+        """POST /api/models/{model_id}/decisions/{decision_id}/reconfirm:
+        whether the decision still holds, read against the code as it is now."""
         return await self._post(
             f"/api/models/{_seg(model_id)}/decisions/{_seg(decision_id)}/reconfirm",
-            {"rationale": rationale})
+            {"rationale": rationale, "holds": holds})
 
     # ------------------------------------------------------------------
     # Behavioural model

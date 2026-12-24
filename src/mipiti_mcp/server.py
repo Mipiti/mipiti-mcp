@@ -8169,7 +8169,8 @@ async def list_decisions(
     name}, policy_version, within_policy, rationale, created_at, code}],
     count, total}``. ``code.status`` says what CI last found of the code the
     decision cites: ``stands``, ``unchecked``, ``not_tracked`` (it cites
-    none) or ``needs_reconfirming`` (it changed: ``reconfirm_decision``).
+    none), ``needs_reconfirming`` (it changed: ``reconfirm_decision``) or
+    ``ended`` (its reason was found gone).
     """
     try:
         return await _get_client().list_decisions(
@@ -8191,14 +8192,17 @@ async def reconfirm_decision(
     decision_id: str,
     rationale: str,
     evidence: str = "",
+    holds: bool = True,
 ) -> dict:
-    """Take again a decision whose cited code CI found changed, because it
-    still holds for the code as it is now. Until then the decision counts
-    for nothing. Mutating: records a new decision; nothing is charged.
+    """Say whether a decision whose cited code CI found changed still holds
+    for the code as it is now. Until then it counts for nothing. Mutating:
+    records a decision; nothing is charged.
 
-    Read the code the decision cites first. Where the decision no longer
-    holds, do not call this: decide its subject anew with that subject's own
-    tool. The review queue lists what waits (``decision_code_changed``).
+    Read the code the decision cites first. It holds: it is taken again. It
+    does not (``holds`` false): it is ended, and does not count again even if
+    the code goes back to what it was; then decide its subject anew with that
+    subject's own tool. The review queue lists what waits
+    (``decision_code_changed``).
 
     The same judgment as the decision was: 403 ``needs_person`` unless the
     workspace delegates it, and it is not parked. 409 ``not_unconfirmed``
@@ -8208,16 +8212,19 @@ async def reconfirm_decision(
         model_id: ID of the threat model.
         decision_id: The decision, from the review queue's row or
             ``list_decisions``.
-        rationale: Why it still holds, in your own words; never paste code.
+        rationale: Why it still holds or no longer does, in your own words;
+            never paste code.
         evidence: Required of a program: at least one ``{"kind": "code",
             "path", "lines"}`` of the code just read, which CI follows from
-            here on.
+            here on where the decision holds.
+        holds: False where its reason is gone.
 
-    Returns ``{model_id, decision_id, reconfirms, code}``: the new decision
-    and the one it takes again.
+    Returns ``{model_id, decision_id, reconfirms | ends, code}``: the row
+    recorded, and the decision it takes again or ends.
     """
     try:
-        return _dump(await _get_client().reconfirm_decision(model_id, decision_id, rationale))
+        return _dump(await _get_client().reconfirm_decision(
+            model_id, decision_id, rationale, holds))
     except Exception as exc:
         raise _api_error(exc) from exc
 

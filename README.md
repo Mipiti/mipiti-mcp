@@ -238,7 +238,7 @@ Every judgment tool takes `evidence`: a JSON array of the citations the decision
 |------|-------------|
 | `get_design_leverage` | What eliminating each attacker position or asset by design would remove from the matrix, ranked by critical then high at-risk objectives removed. `include_design_moves=True` authors a concrete `design_move` per row; turn one into a `design_change` proposal with `create_proposal`. Read-only. |
 | `list_decisions` | The model's decision ledger: every judgment recorded on it (finding dismissed / remediated, risk accepted, not-applicable declared, proposal accepted / rejected / reverted, assumption accepted, behavioural model answered / confirmed, a control's delta declared, a finding of its cross-check dismissed, a seal, position, privileges or surface extent attested, escalation resolved, an inventory pair decided or an entity's tags declared), newest first, with who decided and whether it was within the delegation policy. Append-only; nothing edits it. Call before raising a proposal or asking for a judgment, so you do not propose what a person rejected or ask again for what was already decided. `code.status` says what CI last found of the code a decision cites. Read-only. |
-| `reconfirm_decision` | Take again a decision whose cited code CI found changed, because it still holds for the code as it is now; until then it counts for nothing. Cites the code just read. The same judgment as the decision was. |
+| `reconfirm_decision` | Say whether a decision whose cited code CI found changed still holds for the code as it is now: it is taken again, or, with `holds` false, ended. Until then it counts for nothing. Cites the code just read. The same judgment as the decision was. |
 
 ### Behavioural model
 

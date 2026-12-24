@@ -299,7 +299,22 @@ async def test_a_decision_is_taken_again_on_the_code_read_and_its_citation_leave
     [cited] = sent["citations"]
     assert KEYS.open_cite(cited["cite"])["path"] == "src/auth.py"
     assert cited["kind"] == "code" and "auth.py" not in json.dumps(sent)
-    assert sent["rationale"].startswith("The limiter moved")
+    assert sent["rationale"].startswith("The limiter moved") and sent["holds"] is True
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_decision_whose_reason_is_gone_is_ended(repo) -> None:
+    route = respx.post(f"{API}/m1/decisions/D-1/reconfirm").mock(
+        return_value=httpx.Response(200, json={"model_id": "m1", "decision_id": "D-2",
+                                               "ends": "D-1", "code": {"status": "ended"}}))
+    got = await server.reconfirm_decision(
+        server_version="x", model_id="m1", decision_id="D-1", holds=False,
+        rationale="Sign-in is no longer limited.",
+        evidence=json.dumps([{"kind": "code", "path": "src/auth.py", "lines": "1"}]))
+    assert (got["ends"], got["code"]["status"]) == ("D-1", "ended")
+    sent = _sent(route)
+    assert sent["holds"] is False and "auth.py" not in json.dumps(sent)
 
 
 @pytest.mark.asyncio
