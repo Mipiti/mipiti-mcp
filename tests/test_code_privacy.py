@@ -121,6 +121,33 @@ async def test_findings_components_tests_and_evidence_leave_encrypted(repo) -> N
     assert KEYS.open_path(path) == "src/auth.py"
 
 
+def _judged(citation: dict):
+    return server.update_finding(server_version="x", model_id="m1", finding_id="F1",
+                                 status="acknowledged", evidence=json.dumps([citation]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field,call", [
+    ("checked_locations", lambda: server.submit_findings(
+        server_version="x", model_id="m1", findings_json=json.dumps([{
+            "control_id": "CTRL-01", "title": "t",
+            "checked_locations": ["src/auth.py:3-5"]}]))),
+    ("cite", lambda: _judged({"kind": "code", "cite": "src/auth.py:3-5"})),
+    ("file", lambda: _judged({"kind": "code", "file": "src/auth.py", "lines": "3-5"})),
+    ("paths", lambda: server.reconcile_model(
+        server_version="x", model_id="m1", observations=json.dumps([
+            {"kind": "component_present", "evidence": {"paths": {"0": "src/auth.py"}}}]))),
+])
+@respx.mock
+async def test_a_place_given_in_another_shape_is_refused_and_nothing_is_sent(
+        repo, field, call) -> None:
+    route = respx.route(method__in=["POST", "PATCH", "PUT"]).mock(
+        return_value=httpx.Response(200, json={}))
+    with pytest.raises(ToolError, match=f"{field}.*Nothing was sent") as e:
+        await call()
+    assert not route.called and "auth.py" not in str(e.value)
+
+
 def test_the_instructions_say_that_text_is_sent_as_it_is_written() -> None:
     """Nothing looks for a path in free text, so the rule is told to whoever
     writes it, on the hosted server and run locally."""
