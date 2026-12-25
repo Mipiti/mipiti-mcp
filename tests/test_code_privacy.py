@@ -19,6 +19,7 @@ from mipiti_mcp.approvals import Approver, problem, tie_problem
 from mipiti_mcp.assertion_types import ASSERTION_TYPES, validate_param_formats
 from mipiti_mcp.client import CLIENT_HEADER, MipitiClient
 from mipiti_mcp.code_refs import TOKEN, PathKey, PathKeys, is_token
+from mipiti_mcp.protect import CHECK_TYPES
 
 from .repository_keys import APPROVAL_PUBLIC, KEYS, set_up
 
@@ -146,6 +147,41 @@ async def test_a_place_given_in_another_shape_is_refused_and_nothing_is_sent(
     with pytest.raises(ToolError, match=f"{field}.*Nothing was sent") as e:
         await call()
     assert not route.called and "auth.py" not in str(e.value)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_side_chosen_for_a_field_called_path_is_sent_as_chosen(repo) -> None:
+    route = respx.post(f"{API}/m1/composition/lift").mock(
+        return_value=httpx.Response(200, json={"lift_id": "L1"}))
+    chosen = {"path": "keep_b", "repo_url": "keep_a"}
+    await server.lift_composition_entity(
+        server_version="x", model_id="m1", kind="components", local_id_a="C1", local_id_b="C2",
+        descendant_a_id="a", descendant_b_id="b", lca_model_id="m1", field_resolutions=chosen)
+    assert json.loads(route.calls.last.request.content)["field_resolutions"] == chosen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrong,why", [
+    ({"type": "test_attested", "params": {"test": "test_x"},
+      "mechanism": "src/auth.py::login"}, "goes in params"),
+    ({"type": "test_exist", "params": {"pattern": "src/auth.py"}}, "none this version knows"),
+])
+@respx.mock
+async def test_an_assertion_nothing_would_encrypt_whole_is_not_sent(repo, wrong, why) -> None:
+    route = respx.post(f"{API}/m1/controls/CTRL-01/assertions")
+    respx.get(f"{API}/m1/controls/CTRL-01").mock(return_value=httpx.Response(
+        200, json={"model_id": "m1", "model_version": 1, "control": {
+            "id": "CTRL-01", "description": "Logins check the password."}}))
+    with pytest.raises(ToolError, match=f"{why}.*Nothing was sent") as e:
+        await server.submit_assertions(
+            server_version="x", model_id="m1", control_id="CTRL-01", assertions_json=json.dumps(
+                [{"description": "d", "repo": "acme/app", **wrong}]))
+    assert not route.called and "auth.py" not in str(e.value)
+
+
+def test_the_types_known_are_the_catalogues() -> None:
+    assert CHECK_TYPES == {t.name for t in ASSERTION_TYPES}
 
 
 def test_the_instructions_say_that_text_is_sent_as_it_is_written() -> None:

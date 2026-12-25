@@ -10111,8 +10111,8 @@ async def answer_entity_question(
     its ``warning``, for instance where it reads a true claim as not
     established and the documentation or the code establishes it). Answer
     from the documentation or the code, stating what the system does and
-    where that is shown; never guess, and never weaken a true claim to clear
-    a flag. The answer is kept with the entity, shown to every later check of
+    citing in ``evidence`` where that is shown; never guess, and never weaken
+    a true claim to clear a flag. The answer is kept with the entity, shown to every later check of
     it, and queues that entity's check again (and no other's). That check is
     paid, charged to whoever answers: ``billing`` says which balance it is
     charged to and at most how many credits it costs, and ``message`` says the
