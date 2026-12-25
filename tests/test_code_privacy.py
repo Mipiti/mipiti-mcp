@@ -166,6 +166,7 @@ async def test_the_side_chosen_for_a_field_called_path_is_sent_as_chosen(repo) -
     ({"type": "test_attested", "params": {"test": "test_x"},
       "mechanism": "src/auth.py::login"}, "goes in params"),
     ({"type": "test_exist", "params": {"pattern": "src/auth.py"}}, "none this version knows"),
+    ({"type": "test_attested", "params": {"test": "::src/auth.py"}}, "or by its name alone"),
 ])
 @respx.mock
 async def test_an_assertion_nothing_would_encrypt_whole_is_not_sent(repo, wrong, why) -> None:
