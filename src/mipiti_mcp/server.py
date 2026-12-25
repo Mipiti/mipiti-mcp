@@ -80,8 +80,8 @@ Every tool call must include `server_version` set to `""" + _VERSION_MARKER + ""
 
 ## Rules that hold before you read anything else
 
-- Mipiti holds no source code: never send code text in any call. Describe behaviour in your own words; never paste code into an answer.
-- Mipiti takes no file path or line number in clear, and never name a file in free text. The locally run package encrypts every path and citation with the repository's key (`.mipiti/path-key`, made by `mipiti-verify init`) and shows you the paths written out. The hosted server holds no key: pass what `uvx mipiti-verify cite <path>:<lines>` or `uvx mipiti-verify protect-json` prints, and read results with `uvx mipiti-verify open-json`.
+- Mipiti holds no source code: never send code text in any call. Free text is sent as you write it, and nothing checks it. In every description, answer, rationale, note and reason, describe behaviour in your own words; never paste code into an answer or any other text, and never name a file in free text: cite it in the field meant for it.
+- Mipiti takes no file path or line number in clear. The locally run package encrypts every path and citation with the repository's key (`.mipiti/path-key`, made by `mipiti-verify init`) and shows you the paths written out. The hosted server holds no key: pass what `uvx mipiti-verify cite <path>:<lines>` or `uvx mipiti-verify protect-json` prints, and read results with `uvx mipiti-verify open-json`.
 - A paid act returns its estimate first. Relay it, and confirm only with the person's agreement or within the workspace's spending allowance; never confirm on your own.
 - Pass `evidence` (where it was shown) on every judgment. A judgment refused for missing evidence parks nothing: send it again with evidence. Any other refused judgment is parked for a person: never retry it.
 - A call that ended without its result: read the state before repeating it.
@@ -4070,7 +4070,9 @@ async def add_component(
     Args:
         model_id: ID of the threat model.
         name: Component name (e.g., "Backend API", "Auth Worker").
-        repo_url: Repository URL (e.g., "github.com/org/backend").
+        repo_url: Repository URL, whole (e.g.,
+            "https://github.com/org/backend"): CI's results are taken for
+            the component only from that repository, on that host.
             Empty string is valid for speculative components — pass a
             real URL once you've identified the codebase.
         path: Path within repo for monorepos (e.g., "services/auth"),

@@ -60,8 +60,7 @@ def _damaged(value):
 
 def _repository():
     return protect.Repository(root=Path("/nonexistent"), keys=lambda: KEYS,
-                              approval_key=lambda: KEY,
-                              files=lambda: frozenset({"a/b.py"}), name="o/r")
+                              approval_key=lambda: KEY)
 
 
 def test_a_damaged_request_is_refused_or_leaves_encrypted():
