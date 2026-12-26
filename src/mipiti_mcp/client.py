@@ -11,6 +11,7 @@ import os
 import re
 import time
 import uuid
+from importlib import metadata
 from typing import Any, Awaitable, Callable, Iterator, Optional
 from urllib.parse import quote, unquote
 
@@ -65,6 +66,8 @@ class StreamStopped(RuntimeError):
         super().__init__(event.get("message") or "Unknown error")
         self.event = event
 
+from .code_refs import RefError
+from .protect import EVIDENCE_FOR, Repository, seal_request
 from .types import (
     ChatResponse,
     ComplianceFramework,
@@ -110,6 +113,16 @@ DEFAULT_API_URL = "https://api.mipiti.io"
 
 CITATIONS_FIELD = "citations"
 REVIEW_RUN_HEADER = "Mipiti-Review-Run"
+#: Names the package and version a request comes from, so the platform can
+#: tell one too old for it which to install.
+CLIENT_HEADER = "X-Mipiti-Client"
+
+
+def _client_name() -> str:
+    try:
+        return f"mipiti-mcp/{metadata.version('mipiti-mcp')}"
+    except metadata.PackageNotFoundError:  # run from a source tree
+        return "mipiti-mcp/0"
 
 _evidence: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar(
     "mipiti_evidence", default=None)
@@ -260,6 +273,11 @@ class MipitiClient:
         #: Polls a write the API answered as a job (``_settle_job``); the
         #: client's own (``_poll_job``) where the server installs none.
         self.job_waiter: JobWaiter | None = None
+        #: The repository the requests are about, read anew for each: where it
+        #: is set, no request leaves with a clear path in it (``_sealed``).
+        #: Never set on the hosted server, which holds no key and reads no
+        #: files: what its callers send is encrypted already.
+        self.repository: Callable[[], Repository] | None = None
         #: Names the credential's held runs without keeping the credential.
         credential = json.dumps(sorted((auth_headers or {"X-API-Key": self.api_key}).items()))
         self._credential = hashlib.sha256(credential.encode("utf-8")).hexdigest()
@@ -325,6 +343,7 @@ class MipitiClient:
             # (source_system="mcp") instead of defaulting to "web". Uses
             # setdefault so an explicit caller-supplied value is preserved.
             headers.setdefault("X-Mipiti-Source-System", "mcp")
+            headers.setdefault(CLIENT_HEADER, _client_name())
             self._client = _GuardedClient(
                 base_url=self.api_url,
                 headers=headers,
@@ -334,6 +353,24 @@ class MipitiClient:
                 event_hooks={"request": [self._on_request]},
             )
         return self._client
+
+    async def _sealed(self, body: Any, path: str) -> Any:
+        """``body`` as it may leave this machine: every place in the code
+        encrypted with the repository's key, every assertion approved with
+        this machine's. ``ValueError`` where one cannot be."""
+        if self.repository is None or body is None:
+            return body
+        m = _MODEL_PATH.search(path)
+
+        def seal() -> Any:
+            repository = self.repository()
+            try:
+                return seal_request(body, repository, unquote(m.group(1)) if m else "")
+            except ValueError as e:
+                raise ValueError(
+                    f"{e}. Nothing was sent. (The repository is {repository.root}; "
+                    "MIPITI_PROJECT_ROOT names another.)") from e
+        return await asyncio.to_thread(seal)
 
     async def close(self) -> None:
         if self._client and not self._client.is_closed:
@@ -355,9 +392,13 @@ class MipitiClient:
         *,
         json: Any = None,
         params: Any = None,
+        as_is: bool = False,
     ) -> httpx.Response:
         """Send a mutating HTTP request with an Idempotency-Key header and
         automatic retry on transient errors.
+
+        The body and the query leave encrypted (``_sealed``), unless they are
+        ``as_is``: an archive the platform itself wrote.
 
         A fresh UUID is generated once per logical call. All retry attempts
         within this call reuse the same key so the server-side idempotency
@@ -382,6 +423,9 @@ class MipitiClient:
             if not isinstance(json, dict) or method == "DELETE":
                 raise ValueError(f"{method} {path} has no JSON object body to carry evidence in")
             json = {**json, CITATIONS_FIELD: cited}
+        if not as_is:
+            json = await self._sealed(json, path)
+            params = await self._sealed(params or None, path)
         client = self._get_client()
         last_exc: Exception | None = None
         for attempt in range(len(_RETRY_BACKOFFS) + 1):
@@ -393,7 +437,9 @@ class MipitiClient:
                 elif method == "PUT":
                     resp = await client.put(path, json=json, params=params, headers=headers)
                 elif method == "DELETE":
-                    resp = await client.delete(path, params=params, headers=headers)
+                    # httpx's ``delete`` takes no body.
+                    resp = await client.request("DELETE", path, json=json, params=params,
+                                                headers=headers)
                 else:
                     raise ValueError(f"Unsupported method for idempotent retry: {method}")
             except _TRANSIENT_EXCEPTIONS as exc:
@@ -451,9 +497,11 @@ class MipitiClient:
 
     async def _post(self, path: str, body: dict | None = None, **kwargs: Any) -> Any:
         params = kwargs.pop("params", None)
+        as_is = kwargs.pop("as_is", False)
         if kwargs:
             raise TypeError(f"Unexpected kwargs for _post: {list(kwargs)}")
-        resp = await self._request_with_idempotency("POST", path, json=body, params=params)
+        resp = await self._request_with_idempotency("POST", path, json=body, params=params,
+                                                    as_is=as_is)
         resp.raise_for_status()
         return resp.json()
 
@@ -473,11 +521,11 @@ class MipitiClient:
         resp.raise_for_status()
         return resp.json()
 
-    async def _delete(self, path: str, **kwargs: Any) -> Any:
+    async def _delete(self, path: str, body: dict | None = None, **kwargs: Any) -> Any:
         params = kwargs.pop("params", None)
         if kwargs:
             raise TypeError(f"Unexpected kwargs for _delete: {list(kwargs)}")
-        resp = await self._request_with_idempotency("DELETE", path, params=params)
+        resp = await self._request_with_idempotency("DELETE", path, json=body, params=params)
         resp.raise_for_status()
         if resp.status_code == 204:
             return None
@@ -543,6 +591,7 @@ class MipitiClient:
             body["resume"] = True
         if resume_job:
             body["resume_job"] = resume_job
+        body = await self._sealed(body, "")
 
         # Generate a fresh Idempotency-Key for this stream request. The
         # streaming endpoint handles caching directly (the global middleware
@@ -1001,7 +1050,7 @@ class MipitiClient:
         """
         return await self._post(
             "/api/models/import",
-            {"envelope": envelope, "workspace_id": workspace_id},
+            {"envelope": envelope, "workspace_id": workspace_id}, as_is=True,
         )
 
     async def get_import_place(self) -> dict:
@@ -2179,7 +2228,7 @@ class MipitiClient:
     ) -> DeleteControlResult:
         data = await self._delete(
             f"/api/models/{_seg(model_id)}/controls/{_seg(control_id)}",
-            params={"reason": reason} if reason else {},
+            {"reason": reason} if reason else None,
         )
         return DeleteControlResult.model_validate(data)
 
@@ -2821,6 +2870,24 @@ class MipitiClient:
     # Assertions & Verification
     # ------------------------------------------------------------------
 
+    async def _evidence(
+        self, assertions: list[dict], subject: str, read: Callable[[], Awaitable[dict]],
+    ) -> dict:
+        """The body submitting ``assertions`` as evidence for ``subject``.
+        Where this machine approves them, it says what they are evidence for
+        and the text of that now, which the approval covers and which is not
+        sent (``protect.EVIDENCE_FOR``)."""
+        body: dict[str, Any] = {"assertions": assertions}
+        if self.repository is not None:
+            held = await read()
+            # A control and an assumption are read beside their model's version.
+            held = held.get("control") or held.get("assumption") or held
+            if not held.get("description"):
+                raise RefError(f"The text of {subject} could not be read, so nothing was "
+                               "approved as evidence for it. Try again.")
+            body[EVIDENCE_FOR] = {"id": subject, "text": str(held["description"])}
+        return body
+
     async def submit_assertions(
         self, model_id: str, assertions: list[dict],
         control_id: str = "", assumption_id: str = "",
@@ -2833,7 +2900,10 @@ class MipitiClient:
             url = f"/api/models/{_seg(model_id)}/assumptions/{_seg(assumption_id)}/assertions"
         else:
             url = f"/api/models/{_seg(model_id)}/controls/{_seg(control_id)}/assertions"
-        data = await self._post(url, {"assertions": assertions})
+        data = await self._post(url, await self._evidence(
+            assertions, control_id or assumption_id,
+            lambda: self.get_assumption(model_id, assumption_id) if assumption_id
+            else self.get_control(model_id, control_id)))
         if isinstance(data, list):
             return SubmitAssertionsResult(assertions=data)
         return SubmitAssertionsResult.model_validate(data)
@@ -3251,7 +3321,8 @@ class MipitiClient:
     ) -> dict:
         return await self._post(
             f"/api/models/{_seg(model_id)}/functional-tests/{_seg(functional_test_id)}/assertions",
-            {"assertions": assertions},
+            await self._evidence(assertions, functional_test_id, lambda: self._get(
+                f"/api/models/{_seg(model_id)}/functional-tests/{_seg(functional_test_id)}")),
         )
 
     async def suggest_functional_test_mappings(
@@ -3338,21 +3409,21 @@ class MipitiClient:
     async def reconcile_model(
         self,
         model_id: str,
-        changed_paths: list[str],
+        changed: dict | None = None,
         repo_url: str = "",
         observations: list[dict] | None = None,
     ) -> dict:
         """POST /api/models/{model_id}/reconcile.
 
-        Sends the paths that changed since the model's recorded commit plus
-        the agent's observations about the code; the server maps paths to
-        components, sorts the observations into buckets, and returns the
+        Sends how many files changed in each component since a commit
+        (``mipiti-verify changed``) plus the agent's observations about the
+        code; the server sorts the observations into buckets and returns the
         outcome envelope verbatim.
         """
         return await self._post(
             f"/api/models/{_seg(model_id)}/reconcile",
             {
-                "changed_paths": list(changed_paths),
+                "changed": changed,
                 "repo_url": repo_url,
                 "observations": list(observations or []),
             },
@@ -3593,6 +3664,14 @@ class MipitiClient:
         return await self._get(
             f"/api/models/{_seg(model_id)}/decisions", params=params or None,
         )
+
+    async def reconfirm_decision(self, model_id: str, decision_id: str,
+                                 rationale: str = "", holds: bool = True) -> dict:
+        """POST /api/models/{model_id}/decisions/{decision_id}/reconfirm:
+        whether the decision still holds, read against the code as it is now."""
+        return await self._post(
+            f"/api/models/{_seg(model_id)}/decisions/{_seg(decision_id)}/reconfirm",
+            {"rationale": rationale, "holds": holds})
 
     # ------------------------------------------------------------------
     # Behavioural model
@@ -4251,17 +4330,6 @@ class MipitiClient:
         """
         return await self._post(f"/api/models/{_seg(model_id)}/entities/{_seg(entity_id)}/answer",
                                 {"text": text, "input_hash": input_hash})
-
-    async def dismiss_entity_advice(self, model_id: str, entity_id: str, input_hash: str,
-                                    advice_hash: str, note: str = "") -> dict:
-        """POST /api/models/{model_id}/entities/{entity_id}/advice/dismiss.
-
-        Dismisses the quality check's advice on an entity, named by the
-        verdict's ``input_hash`` and the advice's ``advice_hash``.
-        """
-        return await self._post(
-            f"/api/models/{_seg(model_id)}/entities/{_seg(entity_id)}/advice/dismiss",
-            {"input_hash": input_hash, "advice_hash": advice_hash, "note": note})
 
     async def get_control_delta(self, model_id: str, control_id: str) -> dict:
         """GET /api/models/{model_id}/behavioural-model/controls/{control_id}/delta.

@@ -192,44 +192,6 @@ async def test_a_version_conflict_says_to_read_the_model_again() -> None:
                 proposals='[{"entity_id": "A-3", "input_hash": "h1", "proposal_hash": "p1"}]')
 
 
-@pytest.mark.asyncio
-@respx.mock
-async def test_the_client_dismisses_advice(mock_env: None) -> None:
-    client = MipitiClient()
-    route = respx.post(BASE + "/T-4/advice/dismiss").mock(return_value=httpx.Response(
-        200, json={"entity_id": "T-4", "advice_hash": "a1"}))
-    await client.dismiss_entity_advice("tm-1", "T-4", "h1", "a1", "drops a capability")
-    assert _body(route) == {"input_hash": "h1", "advice_hash": "a1",
-                            "note": "drops a capability"}
-
-
-@pytest.mark.asyncio
-async def test_the_dismiss_tool_forwards_what_it_was_given() -> None:
-    client = _client(dismiss_entity_advice={"entity_id": "T-4", "advice_hash": "a1"})
-    with patch("mipiti_mcp.server._get_client", return_value=client):
-        await server.dismiss_entity_advice(
-            server_version="0", model_id="tm-1", entity_id=" T-4 ", input_hash=" h1 ",
-            advice_hash=" a1 ", note=" drops a capability ")
-    client.dismiss_entity_advice.assert_awaited_once_with(
-        "tm-1", "T-4", "h1", "a1", "drops a capability")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kwargs", [
-    {"entity_id": " ", "input_hash": "h", "advice_hash": "a"},
-    {"entity_id": "T-4", "input_hash": " ", "advice_hash": "a"},
-    {"entity_id": "T-4", "input_hash": "h", "advice_hash": " "},
-    {"entity_id": "T-4", "input_hash": "h", "advice_hash": "a", "note": "x" * 2001},
-])
-async def test_a_dismissal_the_api_would_refuse_is_refused_before_the_call(
-        kwargs: dict) -> None:
-    client = _client()
-    with patch("mipiti_mcp.server._get_client", return_value=client):
-        with pytest.raises(ToolError):
-            await server.dismiss_entity_advice(server_version="0", model_id="tm-1", **kwargs)
-    client.dismiss_entity_advice.assert_not_awaited()
-
-
 def test_the_tools_are_published_with_their_rules() -> None:
     import asyncio
     tools = {t.name: " ".join((t.description or "").split())
@@ -254,6 +216,7 @@ def test_the_tools_are_published_with_their_rules() -> None:
     # entity as unchecked meanwhile, never as keeping its verdict.
     assert "stands until" not in tools["answer_entity_question"]
     assert "``quality``" in tools["get_entity"]
-    for word in ("``advice_hash``", "``no_advice``", "``stale``", "creates no model version",
-                 "``edit_asset``", "decides nothing about the model"):
-        assert word in tools["dismiss_entity_advice"], word
+    # An entity that passes its check is offered no other words, so there is
+    # nothing to dismiss.
+    assert "dismiss_entity_advice" not in tools
+    assert "``properties_contested``" in tools["get_entity"]

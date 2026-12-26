@@ -32,7 +32,9 @@ from .assertion_types import (
     validate_covers,
 )
 from .client import MipitiClient, evidence_bound
-from .file_access import CiteRefused, cite
+from .code_refs import PREFIX, is_token
+from .machine_keys import load_approval_key
+from .protect import Repository, open_references, repository_at
 from .types import ChatResponse
 
 # ------------------------------------------------------------------
@@ -78,7 +80,8 @@ Every tool call must include `server_version` set to `""" + _VERSION_MARKER + ""
 
 ## Rules that hold before you read anything else
 
-- Mipiti holds no source code: never send code text in any call. Describe behaviour in your own words; never paste code into an answer. Cite code only as `{path, lines, digest}`, the digest computed where the code is.
+- Mipiti holds no source code: never send code text in any call. Free text is sent as you write it, and nothing checks it. In every description, answer, rationale, note and reason, describe behaviour in your own words; never paste code into an answer or any other text, and never name a file in free text: cite it in the field meant for it.
+- Mipiti takes no file path or line number in clear. The locally run package encrypts every path and citation with the repository's key (`.mipiti/path-key`, made by `mipiti-verify init`) and shows you the paths written out. The hosted server holds no key: pass what `uvx mipiti-verify cite <path>:<lines>` or `uvx mipiti-verify protect-json` prints, and read results with `uvx mipiti-verify open-json`.
 - A paid act returns its estimate first. Relay it, and confirm only with the person's agreement or within the workspace's spending allowance; never confirm on your own.
 - Pass `evidence` (where it was shown) on every judgment. A judgment refused for missing evidence parks nothing: send it again with evidence. Any other refused judgment is parked for a person: never retry it.
 - A call that ended without its result: read the state before repeating it.
@@ -163,6 +166,43 @@ def _with_notice(result):
 mcp.add_middleware(VersionCheckMiddleware())
 
 
+class OpenReferencesMiddleware(Middleware):
+    """Shows the agent the paths of its own repository. The platform holds
+    them encrypted and sends them so; the locally run package holds the key
+    and writes them out in a tool's result. The hosted server holds none and
+    passes results on as they are (``mipiti-verify open-json`` opens them)."""
+
+    async def on_call_tool(self, context, call_next):
+        result = await call_next(context)
+        return result if _hosted() else await asyncio.to_thread(_opened_result, result)
+
+
+def _opened_result(result):
+    from fastmcp.tools import ToolResult
+    from mcp.types import TextContent
+
+    keys = _repository().keys
+
+    def opened(block):
+        if not isinstance(block, TextContent) or PREFIX not in block.text:
+            return block
+        try:
+            text = json.dumps(open_references(json.loads(block.text), keys), ensure_ascii=False)
+        except ValueError:
+            text = open_references(block.text, keys)
+        return block.model_copy(update={"text": text})
+
+    content = [opened(b) for b in result.content]
+    if content == result.content:
+        return result
+    return ToolResult(
+        content=content, structured_content=open_references(result.structured_content, keys),
+        meta=result.meta, is_error=result.is_error)
+
+
+mcp.add_middleware(OpenReferencesMiddleware())
+
+
 # ------------------------------------------------------------------
 # Per-request client (contextvars for hosted mode)
 # ------------------------------------------------------------------
@@ -188,6 +228,9 @@ def _get_client() -> MipitiClient:
             _default_client = MipitiClient()
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
+        # This machine holds the repository and its keys: nothing it sends
+        # names a place in the code in clear.
+        _default_client.repository = _repository
     return _with_job_waiter(_default_client)
 
 
@@ -232,7 +275,9 @@ Evidence = Annotated[str, Field(description=(
     "JSON array of the citations this judgment rests on (at most 20, each at "
     'most 2000 characters): {"kind": "code", "path", "lines"?, "commit"?}, '
     '{"kind": "url", "url", "lines"?} or {"kind": "quote", "source": '
-    '"description" | "clarification:<id>", "text"}. A delegation rule may '
+    '"description" | "clarification:<id>", "text"}. The locally run package '
+    "encrypts the path and lines; on the hosted server, pass what "
+    "`mipiti-verify protect-json` prints for it. A delegation rule may "
     "require it: without it such a rule parks the judgment for a person. "
     "Recorded with the decision."))]
 
@@ -2867,7 +2912,8 @@ async def edit_evidence(
         type: add — "code", "test", "config", "document" or "link" (default
             "code").
         label: add — human-readable description of the item (required).
-        url: add — optional file path or URL pointing at the artifact.
+        url: for add, an optional link to the artifact, never a file of the
+            repository: cite code in an assertion instead.
         evidence_index: remove — zero-based position of the item in the
             control's ``evidence`` array (read it with
             ``get_controls(control_id=...)``; default 0, the first item).
@@ -3269,8 +3315,7 @@ async def edit_asset(
 
     New words (name, description, security properties) are rated for: one
     rating call, at your cost; a rating a person chose is kept and the new
-    one held pending beside it. Adopted ``advice`` is your own edit, stated
-    in ``change_reason``; advice not adopted: ``dismiss_entity_advice``.
+    one held pending beside it.
 
     LLM-gated on identity-bearing fields (name, description,
     security_properties). Factor and notes edits skip the gate.
@@ -3508,10 +3553,9 @@ async def edit_attacker(
     pending rating (``rating_pending``), a factor edit settles the pair, a
     judgment (``rating_reconfirmed``). New words are rated for (one call, at
     your cost); a person's rating is kept, the new one held pending, and
-    attested or holdings-given privileges never move. Adopting ``advice`` is
-    your own edit; advice you do not adopt is dismissed with
-    ``dismiss_entity_advice``. The answer's ``model`` is the model's id, version and
-    title; ``entities.attackers`` the attacker as it now stands.
+    attested or holdings-given privileges never move. The answer's ``model``
+    is the model's id, version and title; ``entities.attackers`` the attacker
+    as it now stands.
 
     Attesting is a judgment: a person's edit attests what it writes
     (``trust_boundary_ids``, ``privileges_required``, ``surface_extent``)
@@ -4026,10 +4070,14 @@ async def add_component(
     Args:
         model_id: ID of the threat model.
         name: Component name (e.g., "Backend API", "Auth Worker").
-        repo_url: Repository URL (e.g., "github.com/org/backend").
+        repo_url: Repository URL, whole (e.g.,
+            "https://github.com/org/backend"): CI's results are taken for
+            the component only from that repository, on that host.
             Empty string is valid for speculative components — pass a
             real URL once you've identified the codebase.
-        path: Path within repo for monorepos (e.g., "services/auth").
+        path: Path within repo for monorepos (e.g., "services/auth"),
+            encrypted before sending; on the hosted server, the value
+            ``mipiti-verify protect-json`` prints for ``{"path": ...}``.
         trust_boundary_ids: Comma-separated trust boundary IDs that
             this component spans (its deployment zone). Drives reach
             decisions for any asset scoped to this component.
@@ -4071,7 +4119,7 @@ async def edit_component(
         component_id: ID of the component (e.g., "CMP1").
         name: New name (empty = unchanged).
         repo_url: New repo URL (empty = unchanged).
-        path: New path (empty = unchanged).
+        path: New path (empty = unchanged), given as to ``add_component``.
         trust_boundary_ids: New trust boundary IDs (comma-separated, empty = unchanged).
         target_sl: IEC 62443 target Security Level (1-4). For
             industrial / OT components that need a 62443 zone target.
@@ -4227,7 +4275,11 @@ def _refuse_malformed(assertions: list, *, covers_accepted: bool = True) -> None
     well-formed in every value it carries, so only the absence check catches
     it, and it is caught where the caller can still edit the submission.
     """
-    from .assertion_types import missing_required_params, validate_param_formats
+    from .assertion_types import (
+        missing_required_params,
+        undeclared_errors,
+        validate_param_formats,
+    )
 
     errors: list[str] = []
     for a in assertions:
@@ -4237,6 +4289,7 @@ def _refuse_malformed(assertions: list, *, covers_accepted: bool = True) -> None
         type_name = str(a.get("type", ""))
         errors.extend(missing_required_params(type_name, params))
         errors.extend(validate_param_formats(type_name, params))
+        errors.extend(undeclared_errors(type_name, params))
         if isinstance(params, dict) and "covers" in params:
             # Inside params a binding would ride the dedup key and change the
             # assertion's identity, so the same declaration would name a
@@ -4269,6 +4322,13 @@ async def submit_assertions(
     which binds evidence to a control clause and is refused there. Read the
     resulting state with ``get_functional_coverage`` or ``get_sufficiency``
     (``functional_test_id``).
+
+    Each is approved for your CI as evidence for what it is submitted to,
+    with the text that has now. The locally run package does it. On the
+    hosted server, run ``mipiti-verify protect-json`` over
+    ``{"evidence_for": {"id", "text"}, "assertions": [...]}``, the id and
+    text of the control, assumption or test, and submit the assertions it
+    prints.
 
     Each object carries ``type``, ``params``, ``description``, ``repo`` and
     optionally ``covers`` (top-level, never inside ``params``): the
@@ -4541,8 +4601,9 @@ async def submit_findings(
             - ``description`` (str): what is missing and why it matters.
             - ``severity`` (str): finding severity (e.g., "low"/"medium"/"high"/"critical").
             - ``checked_locations`` (list): the places inspected, each an object
-              ``{"file": path, "start_line": n, "end_line": n, "snippet": text}``
-              (lines and snippet optional; a field of another name is refused).
+              ``{"file": path, "start_line": n, "end_line": n}`` (lines
+              optional; never the code). Encrypted before sending; on the
+              hosted server, pass what ``mipiti-verify protect-json`` prints.
             - ``checked_patterns`` (list): patterns/signals searched for.
             - ``expected_evidence`` (str): what implemented evidence would have looked like.
             Must parse as a JSON array; a single object or malformed JSON is rejected.
@@ -5851,8 +5912,8 @@ async def get_entity(
       answers it as it stands), the ``warning``, the ``proposed`` correction
       or the ``question``, and the ``input_hash`` that
       ``apply_entity_proposals`` and ``answer_entity_question`` name;
-      ``advice`` carries the ``advice_hash`` that ``dismiss_entity_advice``
-      names with that ``input_hash``.
+      ``advice`` is a pass that names, in ``properties_contested``, a
+      security property the check reads as not applying.
       A waiting check adds ``check: {"queued": true, "runs_after"}``:
       read again after ``runs_after``, never re-request it.
       ``quality.last_verdict`` is the verdict before the latest answers,
@@ -7376,17 +7437,27 @@ async def get_control_work_order(
         raise _api_error(exc) from exc
 
 
-def _parse_path_list(raw: Optional[str]) -> List[str]:
-    """Split a comma- or newline-separated path list into a clean list."""
-    if not raw:
-        return []
-    out: List[str] = []
-    for chunk in raw.replace("\r", "\n").split("\n"):
-        for item in chunk.split(","):
-            item = item.strip()
-            if item:
-                out.append(item)
-    return out
+def _changed_counts(raw: Optional[str]) -> Optional[dict]:
+    """The counts ``mipiti-verify changed`` printed, or None where none are
+    given. Anything else, a list of paths above all, is refused unsent."""
+    if not (raw or "").strip():
+        return None
+
+    def count(value) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    try:
+        got = json.loads(raw)
+    except ValueError:
+        got = None
+    if not (isinstance(got, dict)
+            and set(got) == {"since", "files", "in_none", "components"}
+            and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(got["since"]))
+            and count(got["files"]) and count(got["in_none"])
+            and isinstance(got["components"], dict)
+            and all(count(n) for n in got["components"].values())):
+        raise ToolError("changed is the JSON `mipiti-verify changed <model_id> --since "
+                        "<commit>` prints, as it is: counts, never paths.")
+    return got
 
 
 _RECONCILE_OBSERVATION_KINDS = (
@@ -7399,7 +7470,7 @@ _RECONCILE_OBSERVATION_KINDS = (
 async def reconcile_model(
     server_version: str,
     model_id: str,
-    changed_paths: Optional[str] = None,
+    changed: Optional[str] = None,
     repo_url: str = "",
     observations: Optional[str] = None,
 ) -> dict:
@@ -7409,11 +7480,11 @@ async def reconcile_model(
 
     Two inputs, both optional:
 
-    - ``changed_paths``: the file paths that changed since the model's
-      recorded commit. For a code-derived model compute them with
-      ``git diff --name-only <commit_sha>..HEAD`` (the ``commit_sha`` from
-      the model's provenance). The platform maps them onto components and
-      reports which components changed, which paths no component claims,
+    - ``changed``: how many files changed in each component since the
+      model's recorded commit: what ``mipiti-verify changed <model_id>
+      --since <commit_sha>`` prints in the repository (the ``commit_sha``
+      from the model's provenance). Counts only: no path is sent. The
+      platform reports which components changed, how many files are in none,
       and whether a refresh is recommended.
     - ``observations``: what you saw in the code. Each lands by ``kind``:
 
@@ -7443,11 +7514,10 @@ async def reconcile_model(
 
     Args:
         model_id: ID of the threat model.
-        changed_paths: Comma- or newline-separated file paths that changed
-            since the model's recorded commit. Empty/None skips path mapping
-            (``changed_paths`` in the response is then null).
-        repo_url: Repository the paths belong to (optional; helps map paths
-            in multi-repo models).
+        changed: The JSON ``mipiti-verify changed`` prints. Empty/None
+            reports no change (``changed`` in the response is then null).
+        repo_url: Repository the counts are of (optional; for multi-repo
+            models).
         observations: JSON string of an **array** of observation objects,
             each ``{kind, subject_id?, evidence?: {paths?: [], symbols?: [],
             note?: ""}, proposal?: {name, repo_url?, path?,
@@ -7462,14 +7532,14 @@ async def reconcile_model(
             only for such a statement, quoting it and citing the code.
 
     Returns ``{model_id, model_version, provenance{kind, authoritative,
-    code_derived, ...}, changed_paths: null | {components_changed[{
-    component_id, name, changed_files, sample_paths, live_controls}],
-    unmapped_paths[], unmapped_count, refresh_recommended},
+    code_derived, ...}, changed: null | {components_changed[{
+    component_id, name, changed_files, live_controls}], in_none,
+    refresh_recommended},
     refine_suggested[{control_id, current_description, open_assumptions,
     codebase_findings, next}], proposals[], findings[], code_seen[],
     ignored[{index, reason}]}``.
     """
-    paths = _parse_path_list(changed_paths)
+    counts = _changed_counts(changed)
     parsed_obs: List[dict] = []
     if observations is not None and observations.strip():
         try:
@@ -7496,11 +7566,11 @@ async def reconcile_model(
             if "claim" in obs and obs["claim"] is not None and not isinstance(obs["claim"], dict):
                 raise ToolError(f"observations[{i}].claim must be an object "
                                 "({path, line?, quote}).")
-    if not paths and not parsed_obs:
-        raise ToolError("Provide changed_paths, observations, or both.")
+    if counts is None and not parsed_obs:
+        raise ToolError("Provide changed, observations, or both.")
     try:
         return await _get_client().reconcile_model(
-            model_id, paths, repo_url=repo_url, observations=parsed_obs,
+            model_id, counts, repo_url=repo_url, observations=parsed_obs,
         )
     except Exception as exc:
         raise _api_error(exc) from exc
@@ -8098,8 +8168,11 @@ async def list_decisions(
 
     Returns ``{model_id, model_version, items[{id, decision, subject_kind,
     subject_id, outcome, principal_user_id, agent: null | {kind, client_id,
-    name}, policy_version, within_policy, rationale, created_at}], count,
-    total}``.
+    name}, policy_version, within_policy, rationale, created_at, code}],
+    count, total}``. ``code.status`` says what CI last found of the code the
+    decision cites: ``stands``, ``unchecked``, ``not_tracked`` (it cites
+    none), ``needs_reconfirming`` (it changed: ``reconfirm_decision``) or
+    ``ended`` (its reason was found gone).
     """
     try:
         return await _get_client().list_decisions(
@@ -8109,6 +8182,51 @@ async def list_decisions(
             decision=decision,
             limit=limit,
         )
+    except Exception as exc:
+        raise _api_error(exc) from exc
+
+
+@mcp.tool()
+@_judgment
+async def reconfirm_decision(
+    server_version: str,
+    model_id: str,
+    decision_id: str,
+    rationale: str,
+    evidence: str = "",
+    holds: bool = True,
+) -> dict:
+    """Say whether a decision whose cited code CI found changed still holds
+    for the code as it is now. Until then it counts for nothing. Mutating:
+    records a decision; nothing is charged.
+
+    Read the code the decision cites first. It holds: it is taken again. It
+    does not (``holds`` false): it is ended, and does not count again even if
+    the code goes back to what it was; then decide its subject anew with that
+    subject's own tool. The review queue lists what waits
+    (``decision_code_changed``).
+
+    The same judgment as the decision was: 403 ``needs_person`` unless the
+    workspace delegates it, and it is not parked. 409 ``not_unconfirmed``
+    where the decision does not wait on this.
+
+    Args:
+        model_id: ID of the threat model.
+        decision_id: The decision, from the review queue's row or
+            ``list_decisions``.
+        rationale: Why it still holds or no longer does, in your own words;
+            never paste code.
+        evidence: Required of a program: at least one ``{"kind": "code",
+            "path", "lines"}`` of the code just read, which CI follows from
+            here on where the decision holds.
+        holds: False where its reason is gone.
+
+    Returns ``{model_id, decision_id, reconfirms | ends, code}``: the row
+    recorded, and the decision it takes again or ends.
+    """
+    try:
+        return _dump(await _get_client().reconfirm_decision(
+            model_id, decision_id, rationale, holds))
     except Exception as exc:
         raise _api_error(exc) from exc
 
@@ -8435,56 +8553,48 @@ _ANSWER_DISPOSITIONS = ("fact", "not_needed", "not_behaviour", "unknown", "as_st
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def _project_root() -> Path:
-    """Where a cite's path is read: ``MIPITI_PROJECT_ROOT``, else the working
-    directory this server runs in."""
-    return Path(os.environ.get("MIPITI_PROJECT_ROOT") or os.getcwd())
+def _repository() -> Repository:
+    """The repository this server works on: the one holding
+    ``MIPITI_PROJECT_ROOT``, else the working directory it runs in. Read for
+    each request, so a file or a key added since is seen."""
+    return repository_at(Path(os.environ.get("MIPITI_PROJECT_ROOT") or os.getcwd()),
+                         load_approval_key)
 
 
-def _resolve_cites(cites) -> list | None:
-    """The code an answer cites, as Mipiti takes it: ``[{"path", "lines",
-    "digest"}]``. The code itself never leaves this machine. A cite without
-    a digest is read here, from the project root, and its digest computed
-    (``file_access.cite``, the digest and the file-access rule
-    ``mipiti-verify`` applies); the hosted server reads no files, so there a
-    cite needs its digest (``mipiti-verify cite``). A cite carrying ``text``
-    is refused."""
+def _checked_cites(cites) -> list | None:
+    """The code an answer cites: each a citation ``mipiti-verify cite``
+    printed, or ``{"path", "lines"}``, which the locally run package reads,
+    hashes and encrypts when it sends (``MipitiClient._sealed``). The hosted
+    server holds no key, so there only the printed citation is taken. One
+    carrying the code's text is refused."""
     if cites is None:
         return None
-    if not isinstance(cites, list) or not all(isinstance(c, dict) for c in cites):
-        raise ToolError('cites is a list of {"path", "lines": "N" or "N-M", "digest"?}: '
-                        "the code the answer was read from.")
-    out = []
+    if not isinstance(cites, list) or not all(isinstance(c, (dict, str)) for c in cites):
+        raise ToolError('cites is a list of citations, each {"path", "lines": "N" or "N-M"} '
+                        "or what `mipiti-verify cite` prints: the code the answer was read "
+                        "from.")
     for c in cites:
-        if "text" in c:
-            raise ToolError("a cite never carries the code's text: Mipiti takes only its "
-                            "digest. Send {path, lines}, and the digest is computed here.")
-        path, lines = str(c.get("path", "")).strip(), str(c.get("lines", "")).strip()
-        if not path or not lines:
-            raise ToolError('each cite is {"path", "lines": "N" or "N-M", "digest"?}.')
-        digest = c.get("digest")
-        if digest is not None:
-            if not (isinstance(digest, str) and _DIGEST.fullmatch(digest)):
-                raise ToolError("a cite's digest is the 64 hex characters "
-                                "`mipiti-verify cite <path>:<lines>` prints.")
-            out.append({"path": path, "lines": lines, "digest": digest})
+        if isinstance(c, str):
+            if not is_token(c):
+                raise ToolError("a citation given as text is the one `mipiti-verify cite "
+                                "<path>:<lines>` prints, whole.")
             continue
+        if "text" in c:
+            raise ToolError("a cite never carries the code's text. Send {path, lines}: they "
+                            "are encrypted before they leave your machine.")
+        if not str(c.get("path", "")).strip() or not str(c.get("lines", "")).strip():
+            raise ToolError('each cite is {"path", "lines": "N" or "N-M"}.')
+        digest = c.get("digest")
+        if digest is not None and not (isinstance(digest, str) and _DIGEST.fullmatch(digest)):
+            raise ToolError("a cite's digest is 64 hex characters; leave it out and it is "
+                            "computed from the file.")
         if _hosted():
             raise ToolError(
-                f"cite {path}:{lines} with its digest: the hosted server cannot read your "
-                "files, and Mipiti never takes the code. Run `uvx mipiti-verify cite "
-                f"{path}:{lines}` in the repository (no install needed; it refuses a file "
-                "the verifier never reads, such as a key or an environment file) and pass "
-                "the digest it prints: the SHA-256 of the cited lines, each with its "
-                "trailing whitespace stripped, joined by a newline.")
-        try:
-            out.append(cite(_project_root(), f"{path}:{lines}"))
-        except CiteRefused as exc:
-            raise ToolError(
-                f"cannot cite {path}:{lines} from {_project_root()}: {exc}. Run the server "
-                "in the repository (or set MIPITI_PROJECT_ROOT), or pass the digest "
-                "`mipiti-verify cite` prints.") from exc
-    return out
+                "Mipiti takes no path in clear, and the hosted server cannot encrypt one: "
+                "it does not hold your repository's key. Run `uvx mipiti-verify cite "
+                "<path>:<lines>` in the repository (no install needed) and pass the citation "
+                "it prints, or put a whole request through `uvx mipiti-verify protect-json`.")
+    return cites
 
 
 @mcp.tool()
@@ -8521,24 +8631,23 @@ async def reconfirm_behavioural_answer(
     from the code as it is now. Nothing in the model changes and nothing is
     charged; the lines cited become what CI checks. 409 ``not_unconfirmed``
     for an answer CI has not found changed. A program's re-confirmation is a
-    judgment (403 ``needs_person`` unless delegated). Cite code as
-    ``{path, lines, digest}`` only; never paste code.
+    judgment (403 ``needs_person`` unless delegated). Cite code; never paste
+    code.
 
     Args:
         model_id: ID of the threat model.
         question_id: The question whose answer is re-confirmed.
-        cites: JSON array of ``{"path", "lines": "N" or "N-M", "digest"?}``,
-            the lines re-read. Without a digest, the locally run package
-            reads the lines from the project root (MIPITI_PROJECT_ROOT, else
-            the working directory) and sends only their digest; the hosted
-            server needs the digest ``mipiti-verify cite <path>:<lines>``
-            prints. A ``text`` key is refused.
+        cites: JSON array of the lines re-read, each ``{"path", "lines": "N"
+            or "N-M"}`` with the locally run package, which encrypts them
+            before sending, or the citation ``mipiti-verify cite
+            <path>:<lines>`` prints, the only form the hosted server takes.
+            A ``text`` key is refused.
         note: Why it still holds (shown with the record).
     """
     parsed = _json_value(cites, "cites", list, '[{"path": "src/auth.py", "lines": "40-41"}]')
     if not parsed:
         raise ToolError("cite the lines re-read: at least one span.")
-    parsed = _resolve_cites(parsed)
+    parsed = _checked_cites(parsed)
     try:
         return _dump(await _get_client().reconfirm_behavioural_answer(
             model_id, question_id, parsed, note=note))
@@ -8561,8 +8670,8 @@ async def answer_behavioural_questions(
     a model version.
 
     Answer only from what the code or the owner shows; else ``unknown``.
-    Describe behaviour in your own words; never paste code. Cite code as
-    ``{path, lines, digest}`` only. With no behavioural model yet, an
+    Describe behaviour in your own words; never paste code or name a file:
+    cite it in ``cites``. With no behavioural model yet, an
     extraction runs once every holding question is answered, or on
     ``extract_now``, billed as ``billed_to`` says (409
     ``extraction_running``: poll); with one, ``extract_now`` alone is a
@@ -8596,9 +8705,9 @@ async def answer_behavioural_questions(
         model_id: ID of the threat model.
         answers: JSON array of ``{"question_id", "text"?, "disposition"?,
             "structured"?, "contradicts"?, "replaces"?, "beyond_structure"?,
-            "premise"?, "cites"?}`` (``cites``: code read, ``[{"path", "lines",
-            "digest"?}]``, the digest computed locally where absent, from
-            ``mipiti-verify cite`` on the hosted server; never text),
+            "premise"?, "cites"?}`` (``cites``: code read, ``[{"path",
+            "lines"}]``, encrypted before sending; on the hosted server, what
+            ``mipiti-verify cite`` prints; never text),
             e.g. '[{"question_id": "q1", "text": "Only the owner deletes.",
             "beyond_structure": true}, {"question_id": "q3",
             "structured": {"classes": ["org_admin"]}}]'. ``beyond_structure``
@@ -8663,7 +8772,7 @@ async def answer_behavioural_questions(
                 raise ToolError("beyond_structure needs a non-empty text: the words "
                                 "that say more than the form holds.")
         if "cites" in a:
-            a["cites"] = _resolve_cites(a.get("cites"))
+            a["cites"] = _checked_cites(a.get("cites"))
     if not parsed and not extract_now:
         raise ToolError("Give at least one answer, or pass extract_now=True.")
     if collect_only and extract_now:
@@ -10002,8 +10111,8 @@ async def answer_entity_question(
     its ``warning``, for instance where it reads a true claim as not
     established and the documentation or the code establishes it). Answer
     from the documentation or the code, stating what the system does and
-    where that is shown; never guess, and never weaken a true claim to clear
-    a flag. The answer is kept with the entity, shown to every later check of
+    citing in ``evidence`` where that is shown; never guess, and never weaken
+    a true claim to clear a flag. The answer is kept with the entity, shown to every later check of
     it, and queues that entity's check again (and no other's). That check is
     paid, charged to whoever answers: ``billing`` says which balance it is
     charged to and at most how many credits it costs, and ``message`` says the
@@ -10040,58 +10149,6 @@ async def answer_entity_question(
     try:
         return _dump(await _get_client().answer_entity_question(
             model_id, entity_id.strip(), text.strip(), input_hash.strip()))
-    except Exception as exc:
-        raise _api_error(exc) from exc
-
-
-@mcp.tool()
-async def dismiss_entity_advice(
-    server_version: str,
-    model_id: str,
-    entity_id: str,
-    input_hash: str,
-    advice_hash: str,
-    note: str = "",
-) -> dict:
-    """Dismiss the quality check's advice on an asset or attacker. Mutating;
-    creates no model version.
-
-    An entity's quality reading of outcome ``advice`` (on the review queue's
-    ``entity_quality`` row) carries ``advice``, a sharper wording of an entity
-    that fails no criterion, with ``input_hash`` and ``advice_hash``. Where the
-    code shows its words hold and drop nothing true, adopt them instead by
-    editing the entity (``edit_asset`` or ``edit_attacker``), as your own
-    statement. Otherwise dismiss it here: the review queue no longer lists
-    that advice while the check offers the same words, and advice in other
-    words is listed again. Advice is never a flag and is counted nowhere, so
-    dismissing it decides nothing about the model; the dismissal records who
-    made it.
-
-    Refused 409 ``stale`` when the entity, or what it is judged with, changed
-    since the verdict (read it again), 409 ``no_advice`` when no advice with
-    that hash stands, 404 for an entity the model does not hold.
-
-    Returns ``{entity_id, entity_kind, advice_hash, dismissed_at}``.
-
-    Args:
-        model_id: ID of the threat model.
-        entity_id: The asset or attacker (e.g. "T-04").
-        input_hash: The verdict's ``input_hash`` as it was read.
-        advice_hash: The advice's ``advice_hash`` as it was read.
-        note: Why it is dismissed (optional, at most 2000 characters).
-    """
-    if not entity_id.strip():
-        raise ToolError("entity_id is required.")
-    if not input_hash.strip():
-        raise ToolError("input_hash is required: the verdict's, as it was read.")
-    if not advice_hash.strip():
-        raise ToolError("advice_hash is required: the advice's, as it was read.")
-    if len(note) > 2000:
-        raise ToolError("note is at most 2000 characters.")
-    try:
-        return _dump(await _get_client().dismiss_entity_advice(
-            model_id, entity_id.strip(), input_hash.strip(), advice_hash.strip(),
-            note.strip()))
     except Exception as exc:
         raise _api_error(exc) from exc
 

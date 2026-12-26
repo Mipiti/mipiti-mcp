@@ -819,7 +819,7 @@ async def test_stream_empty_raises(mock_env: None) -> None:
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_delete_control_sends_reason_as_query_param(mock_env: None) -> None:
+async def test_delete_control_sends_reason_in_the_body_never_the_url(mock_env: None) -> None:
     route = respx.delete("https://test.api.mipiti.io/api/models/tm-001/controls/CTRL-01").mock(
         return_value=httpx.Response(200, json={"deleted": True, "control_id": "CTRL-01"})
     )
@@ -828,7 +828,8 @@ async def test_delete_control_sends_reason_as_query_param(mock_env: None) -> Non
     assert result.deleted is True
     assert result.control_id == "CTRL-01"
     req = route.calls[0].request
-    assert req.url.params["reason"] == "Duplicate"
+    assert json.loads(req.content) == {"reason": "Duplicate"}
+    assert req.url.params.multi_items() == []
     await client.close()
 
 
@@ -841,8 +842,9 @@ async def test_delete_control_empty_reason(mock_env: None) -> None:
     client = MipitiClient()
     result = await client.delete_control("tm-001", "CTRL-01")
     assert result.deleted is True
-    # No query params when reason is empty
+    # Neither a body nor query params when reason is empty
     req = route.calls[0].request
+    assert req.content == b""
     assert req.url.params.multi_items() == []
     await client.close()
 
@@ -2063,13 +2065,14 @@ async def test_reconcile_model_sends_body(mock_env: None) -> None:
     )
     client = MipitiClient()
     obs = [{"kind": "component_absent", "subject_id": "C1"}]
+    counts = {"since": "ab" * 20, "files": 3, "in_none": 1, "components": {"C1": 2}}
     result = await client.reconcile_model(
-        "tm-001", ["a.py", "b.py"], repo_url="https://github.com/org/repo", observations=obs,
+        "tm-001", counts, repo_url="https://github.com/org/repo", observations=obs,
     )
     assert route.calls.last.request.method == "POST"
     body = json.loads(route.calls.last.request.content)
     assert body == {
-        "changed_paths": ["a.py", "b.py"],
+        "changed": counts,
         "repo_url": "https://github.com/org/repo",
         "observations": obs,
     }

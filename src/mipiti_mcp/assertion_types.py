@@ -252,7 +252,8 @@ def validate_param_formats(type_name: str, params: "dict") -> "list[str]":
     one where an unanswered blank would otherwise pass, and a submission that
     passes while saying nothing about the caller's code is recorded as a claim
     until some later check catches it. Refusing it here, naming the param, is
-    the better failure. A param the type does not declare is not judged.
+    the better failure. A param the type does not declare is
+    ``undeclared_params``' to refuse.
     """
     spec = next((t for t in ASSERTION_TYPES if t.name == type_name), None)
     if spec is None:
@@ -313,6 +314,26 @@ def missing_required_params(type_name: str, params: "dict") -> "list[str]":
         and not (p.name == "file" and has_target)
         and p.name not in supplied
     ]
+
+
+def undeclared_params(type_name: str, params: "dict") -> "list[str]":
+    """The params a submission carries that its type does not declare.
+
+    No check reads one, so it changes nothing that is verified, and nothing
+    knows whether it names a place in the code: it would be kept as it was
+    sent. ``covers`` has a refusal of its own. A type the catalogue does not
+    publish declares nothing and refuses nothing here.
+    """
+    spec = next((t for t in ASSERTION_TYPES if t.name == type_name), None)
+    if spec is None or not isinstance(params, dict):
+        return []
+    return sorted(str(k) for k in set(params) - {p.name for p in spec.params} - {"covers"})
+
+
+def undeclared_errors(type_name: str, params: "dict") -> "list[str]":
+    """The refusal of each, which names the param and never its value."""
+    return [f"Type '{type_name}' takes no param '{name}'"
+            for name in undeclared_params(type_name, params)]
 
 
 # ---------------------------------------------------------------------------
@@ -476,7 +497,8 @@ _ALLOWLIST = ParamSpec(
     # refused where it is written, instead of by a check that cannot place it.
     # Zero padding is accepted because the run accepts it: refusing here what
     # the honoured route allows is the same divergence in the other direction.
-    key_patterns=(("site", r"0*[1-9][0-9]*$"),),
+    # The platform receives it encrypted, as it does every place in the code.
+    key_patterns=(("site", r"(?:0*[1-9][0-9]*|mp1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{16,})$"),),
 )
 _WRAPPERS = ParamSpec(
     "wrappers",
