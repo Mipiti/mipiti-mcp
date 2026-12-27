@@ -9,6 +9,12 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.128.1] - 2026-12-27
+
+### Fixed
+
+- **Changed:** `judge_objectives` says that it also judges controls whose evidence awaits a judgement, in the same estimate and the same confirmation. (#453)
+
 ## [0.128.0] - 2026-12-26
 
 ### Added

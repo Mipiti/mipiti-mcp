@@ -1924,13 +1924,20 @@ async def judge_objectives(
     implementing controls does not move such an objective; a judgement
     does. ``judging`` objectives are already queued: wait for them.
 
+    It also judges the evidence of every control whose evidence has not been
+    judged as it now stands (the diagnosis's ``evidence_not_judged``): such a
+    control counts toward nothing until then, and a CI run asks for no
+    judgement itself.
+
     1. Call with ``confirm_estimate=False`` (the default): nothing is queued
-       or charged; the answer carries ``diagnosis``, ``scope``, ``ungrouped``
-       and ``estimate`` (``credits``, ``objectives``, ``computed_at``,
-       ``rate_version``). Show the user the estimate.
+       or charged; the answer carries ``diagnosis``, ``scope`` (objectives),
+       ``evidence_scope`` (controls), ``ungrouped`` and ``estimate``
+       (``objectives``, ``evidence_controls``, ``customer_credits``). Show the
+       user the estimate.
     2. Once they agree, call with ``confirm_estimate=True``: each objective
-       in ``scope`` is queued (``confirmed: true``, ``queued``), metered at
-       actuals as it runs, and ``status_detail`` is the fresh status.
+       in ``scope`` and each control in ``evidence_scope`` is queued
+       (``confirmed: true``, ``queued``), metered at actuals as it runs, and
+       ``status_detail`` is the fresh status.
 
     ``ungrouped`` objectives have no mitigation group and are never judged:
     group their controls with ``set_mitigation_groups`` first.
@@ -1947,8 +1954,9 @@ async def judge_objectives(
 
     Args:
         model_id: ID of the threat model.
-        co_ids: Optional comma-separated objective IDs; omit for every
-            objective with no judgement and none queued.
+        co_ids: Optional comma-separated objective IDs, which narrows the
+            controls to those mapped to them; omit for every objective and
+            control with no judgement and none queued.
         confirm_estimate: False (default) estimates; True queues.
     """
     parsed: list[str] | None = None
