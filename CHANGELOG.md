@@ -9,6 +9,19 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.128.0] - 2026-12-26
+
+### Added
+
+- **Changed (breaking):** paths, lines and citations are encrypted with the repository's path key, and assertions approved, before they are sent. Run `mipiti-verify init` (mipiti-verify 0.67.0 or later) once on each machine and commit the lines it adds. (#450)
+- **Changed (breaking):** `reconcile_model` takes `changed`, the counts `mipiti-verify changed` prints, in place of `changed_paths`. (#450)
+- **Changed (breaking):** a finding's checked locations take a file and lines, never a snippet. One with any other field is refused. (#450)
+- **Added:** `reconfirm_decision`, and what CI last found of the code each decision in `list_decisions` cites. (#450)
+- **Changed (breaking):** evidence is submitted only from a machine `.mipiti/approvers` lists. (#450)
+- **Changed:** `submit_assertions` refuses a parameter the assertion's type does not declare. (#450)
+- **Changed:** the reason `delete_control` is given is sent in the request's body, not in its address. (#450)
+- **Removed:** `dismiss_entity_advice`. An asset or attacker that passes its quality check is offered no other wording. (#450)
+
 ## [0.127.0] - 2026-12-22
 
 ### Added

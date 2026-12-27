@@ -14,6 +14,8 @@ from mipiti_mcp.assertion_types import (
     SINK_KINDS,
     describe_types,
     missing_required_params,
+    undeclared_errors,
+    undeclared_params,
     validate_param_formats,
 )
 
@@ -259,6 +261,34 @@ def test_an_unpublished_type_requires_nothing():
     ]
 
 
+def test_every_declared_param_is_accepted():
+    for t in ASSERTION_TYPES:
+        assert undeclared_params(t.name, {p.name: "x" for p in t.params}) == [], t.name
+    # Refused in words of its own, and nothing to refuse of an unknown type.
+    assert undeclared_params("file_exists", {"file": "a.py", "covers": ["CO-01"]}) == []
+    assert undeclared_params("no_such_type", {"file": "a.py"}) == []
+
+
+def test_a_param_the_type_does_not_declare_is_refused_without_its_value():
+    errors = undeclared_errors("file_exists", {"file": "a.py", "notes": "src/secret/place.py"})
+    assert errors == ["Type 'file_exists' takes no param 'notes'"]
+
+
+async def test_submit_refuses_an_undeclared_param_before_sending(monkeypatch):
+    from fastmcp.exceptions import ToolError
+
+    from mipiti_mcp import server
+
+    called = []
+    monkeypatch.setattr(server, "_get_client", lambda: called.append(1))
+    body = json.dumps([{"type": "file_exists", "params": {"file": "a.py", "notes": "b"},
+                        "repo": "o/r"}])
+    with pytest.raises(ToolError, match="takes no param 'notes'"):
+        await server.submit_assertions(
+            server_version="x", model_id="m", assertions_json=body, control_id="c")
+    assert called == []
+
+
 async def test_submit_refuses_an_incomplete_submission_before_sending(monkeypatch):
     from fastmcp.exceptions import ToolError
 
@@ -410,7 +440,14 @@ def test_the_published_schema_carries_the_key_constraint():
     param = next(
         p for p in _schema_params(spec.name) if p["name"] == "allowlist"
     )
-    assert param["item_schema"]["key_patterns"]["site"] == r"0*[1-9][0-9]*$"
+    published = param["item_schema"]["key_patterns"]["site"]
+    assert published == dict(next(p for p in spec.params if p.name == "allowlist")
+                             .key_patterns)["site"]
+    # A line, or the line encrypted; never a symbol.
+    for good in ("42", "007", "mp1.0a1b2c3d." + "A" * 16):
+        assert re.match(published, good), good
+    for bad in ("0", "render", "mp1.x", "42 "):
+        assert not re.match(published, bad), bad
 
 
 def _schema_params(type_name):

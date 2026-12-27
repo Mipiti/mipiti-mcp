@@ -665,8 +665,8 @@ def _mock_client(**overrides: AsyncMock) -> AsyncMock:
         "reconcile_model": {
             "model_id": "tm-001", "model_version": 3,
             "provenance": {"kind": "code", "authoritative": "code", "code_derived": True},
-            "changed_paths": {"components_changed": [], "unmapped_paths": [],
-                              "unmapped_count": 0, "refresh_recommended": False},
+            "changed": {"components_changed": [], "in_none": 0,
+                        "refresh_recommended": False},
             "refine_suggested": [], "proposals": [], "findings": [], "ignored": [],
         },
         "create_proposal": {"proposal": {"id": "P-1", "kind": "add_component", "status": "proposed"},
@@ -6222,6 +6222,9 @@ class TestGetControlWorkOrder:
         mock.get_control_work_order.assert_awaited_once_with("tm-001", "CTRL-01")
 
 
+_COUNTS = {"since": "ab" * 20, "files": 3, "in_none": 1, "components": {"C1": 2}}
+
+
 class TestReconcileModel:
     @pytest.mark.asyncio
     async def test_success_parses_paths_and_observations(self) -> None:
@@ -6235,27 +6238,35 @@ class TestReconcileModel:
         with _patch_client(mock):
             result = await reconcile_model(
                 server_version="0", model_id="tm-001",
-                changed_paths="auth/limiter.py, worker/main.py\nREADME.md",
+                changed=json.dumps(_COUNTS),
                 repo_url="https://github.com/org/repo", observations=obs,
             )
         assert result["model_id"] == "tm-001"
         mock.reconcile_model.assert_awaited_once()
         args, kwargs = mock.reconcile_model.await_args
         assert args[0] == "tm-001"
-        assert args[1] == ["auth/limiter.py", "worker/main.py", "README.md"]
+        assert args[1] == _COUNTS
         assert kwargs["repo_url"] == "https://github.com/org/repo"
         assert kwargs["observations"][0]["kind"] == "mechanism_named"
         assert kwargs["observations"][1]["proposal"]["name"] == "worker"
 
     @pytest.mark.asyncio
-    async def test_paths_only(self) -> None:
+    async def test_counts_only_and_never_paths(self) -> None:
         mock = _mock_client()
         with _patch_client(mock):
             await reconcile_model(
-                server_version="0", model_id="tm-001", changed_paths="a.py")
-        args, kwargs = mock.reconcile_model.await_args
-        assert args[1] == ["a.py"]
-        assert kwargs["observations"] == []
+                server_version="0", model_id="tm-001", changed=json.dumps(_COUNTS))
+            args, kwargs = mock.reconcile_model.await_args
+            assert args[1] == _COUNTS
+            assert kwargs["observations"] == []
+            for bad in ("a.py", '["a.py"]', json.dumps({**_COUNTS, "paths": ["a.py"]}),
+                        json.dumps({**_COUNTS, "in_none": -1}),
+                        json.dumps({**_COUNTS, "since": "main"}),
+                        json.dumps({**_COUNTS, "components": {"C1": "a.py"}})):
+                with pytest.raises(ToolError, match="counts, never paths"):
+                    await reconcile_model(
+                        server_version="0", model_id="tm-001", changed=bad)
+        assert mock.reconcile_model.await_count == 1
 
     @pytest.mark.asyncio
     async def test_bad_json_raises_tool_error(self) -> None:
