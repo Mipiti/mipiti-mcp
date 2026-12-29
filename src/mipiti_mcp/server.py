@@ -4205,10 +4205,11 @@ async def get_assertion_types(
     Read-only. Returns the catalogue as structured data: every type, what it
     proves, its ``soundness`` class, which params it requires, which it
     accepts (an array-valued param carries its ``item_schema``), and a
-    worked example. ``soundness_classes`` defines the five classes by the
+    worked example. ``soundness_classes`` defines the six classes by the
     fact a pass establishes, weakest to strongest — ``presence``,
     ``under_approximating_scan``, ``existential_witness``,
-    ``sound_over_approximation``, ``by_construction`` — and
+    ``function_invariant``, ``sound_over_approximation``,
+    ``by_construction`` — and
     ``sound_classes`` names the two that can credit a for-all clause.
     ``covers`` gives the accepted form of a binding declaration.
 
@@ -4244,16 +4245,15 @@ async def get_assertion_types(
 # survive a cut is here; the same contract in full, with per-param formats and
 # examples, is one get_assertion_types call away.
 _SUBMIT_ASSERTIONS_DOC = f"""\
-Typed claims about a control, assumption or functional test; CI checks later.
-get_assertion_types returns it all as data.
+Typed claims on a control, assumption or functional test; CI checks later.
+get_assertion_types has it all as data.
 
-By class, strongest first, as name(required) [opt: optional]:
+By class, strongest first: name(required) [opt: optional]
 {format_compact()}
 
 Each: type, params, description, repo ("<owner>/<repo>" or "no_repo"), covers
-beside them, never in params: the CO-NN or cls_ ids proved. A for-all clause
-takes only typed_boundary (sinks accept one boundary type) or, when they do
-not, sink_default_deny, bound with covers.
+(never in params): the CO-NN or cls_ ids proved. A for-all clause takes only
+typed_boundary (sinks accept one type), else sink_default_deny, with covers.
 """
 
 _COVERS_IN_PARAMS = (
@@ -4354,7 +4354,9 @@ async def submit_assertions(
     Composition rule, in observable terms: a clause is covered by the best
     admissible evidence bound to it. An existential clause takes an
     anchored test (``claimed`` when unsigned or unattested, ``witnessed``
-    when signed and reviewed) or an attestation; a for-all clause takes
+    when signed and reviewed) or an attestation, and, where it is about
+    what one function does, a reviewed ``function_gated`` bound with
+    ``covers`` (``witnessed``); a for-all clause takes
     only a witness of a sound class — ``typed_boundary``
     (``constructed``) or ``sink_default_deny`` (``sound``), where the
     platform offers them, which its work order reports in ``sound_types``

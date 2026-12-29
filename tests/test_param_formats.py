@@ -454,6 +454,63 @@ def test_the_published_schema_carries_the_key_constraint():
         assert not re.match(published, bad), bad
 
 
+_GATED = {
+    "file": "src/orders.py", "function": "Orders.approve", "check": "self.policy.check",
+    "property": "An order is approved only after the approver's role has been checked.",
+}
+
+
+@pytest.mark.parametrize("extra", [
+    {},
+    {"argument": "0", "source": ["request.user"]},
+    {"argument": "receiver", "source": ["parse", "request.cert", "[1]"]},
+    {"argument": "user", "source": ["load", ".cert"], "passes": "true", "on_refusal": "nothing"},
+    {"passes": "null", "on_refusal": "None", "before": ["log.info", "Clock::now", "ctx->trace"]},
+    {"function": "Orders::approve", "check": "policy.valid?"},
+    {"function": "Orders#approve", "check": "this?.policy?.check"},
+    {"check": "$this->policy->check"},
+])
+def test_accepted_gate_claims(extra):
+    params = {**_GATED, **extra}
+    assert missing_required_params("function_gated", params) == []
+    assert validate_param_formats("function_gated", params) == []
+    assert undeclared_errors("function_gated", params) == []
+
+
+@pytest.mark.parametrize("extra, named", [
+    ({"function": "approve(order)"}, "function"),
+    ({"function": ""}, "function"),
+    ({"check": "check(user)"}, "check"),
+    ({"check": "a b"}, "check"),
+    ({"argument": "-1"}, "argument"),
+    ({"argument": "request.user"}, "argument"),
+    ({"source": []}, "source"),
+    ({"source": "request.user"}, "source"),
+    ({"source": ["a\nb"]}, "source"),
+    ({"passes": "maybe"}, "passes"),
+    ({"passes": "true\n"}, "passes"),
+    ({"on_refusal": " "}, "on_refusal"),
+    ({"before": ["log.info(x)"]}, "before"),
+    ({"property": "short"}, "property"),
+    ({"property": "<the property>"}, "property"),
+])
+def test_refused_gate_claims(extra, named):
+    errors = validate_param_formats("function_gated", {**_GATED, **extra})
+    assert len(errors) == 1 and f"'{named}'" in errors[0]
+
+
+def test_a_gate_is_about_a_file_of_the_repository():
+    without = {k: v for k, v in _GATED.items() if k != "file"}
+    assert missing_required_params("function_gated", without)
+    assert undeclared_errors("function_gated", {**without, "target": "feature_description"})
+
+
+def test_the_example_of_a_gate_is_one_that_is_accepted():
+    example = next(t for t in ASSERTION_TYPES if t.name == "function_gated").example
+    assert missing_required_params("function_gated", example) == []
+    assert validate_param_formats("function_gated", example) == []
+
+
 def _schema_specs(type_name):
     return next(t for t in ASSERTION_TYPES if t.name == type_name).params
 

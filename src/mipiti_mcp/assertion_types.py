@@ -33,6 +33,7 @@ SOUNDNESS_CLASSES: tuple[str, ...] = (
     "presence",
     "under_approximating_scan",
     "existential_witness",
+    "function_invariant",
     "sound_over_approximation",
     "by_construction",
 )
@@ -55,6 +56,11 @@ SOUNDNESS_MEANING: dict[str, str] = {
         "a signed statement that a named execution ran and passed at this "
         "commit. Proves the path it drove and nothing beyond it."
     ),
+    "function_invariant": (
+        "every way through one named function was read, and what is stated of "
+        "it holds on all of them, for any caller. Says nothing about any other "
+        "function, so it never credits a claim about every site."
+    ),
     "sound_over_approximation": (
         "every site in a declared scope that can violate the property was "
         "enumerated, and each is a declared safe form or a reviewed exception. "
@@ -69,8 +75,8 @@ SOUNDNESS_MEANING: dict[str, str] = {
 
 # The classes that can credit a clause quantified over every entry of a
 # surface (a for-all clause). A witness of any weaker class proves at most
-# the path it drove, so it can only ever credit an existential clause; an
-# attestation is a responsible party's claim and never substitutes.
+# the path it drove or the one function it read, so it never credits such a
+# clause; an attestation is a responsible party's claim and never substitutes.
 SOUND_CLASSES: tuple[str, ...] = ("sound_over_approximation", "by_construction")
 
 
@@ -165,6 +171,17 @@ SCOPE_ENTRY_PATTERN = r"^(?!/)(?!\.\.(?:/|$))(?!\s)(?:(?!/\.\.(?:/|$))[^\r\n])*[
 # A type or callee name, optionally qualified (``pkg.Type``, ``ns::Type``);
 # a leading ``$`` admits HDL system tasks.
 _NAME_PATTERN = r"^\$?[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::)\$?[A-Za-z_][A-Za-z0-9_]*)*\Z"
+
+# A function as code names it: ``check``, ``Owner.check``, ``self.policy.check``,
+# ``Owner::new``, ``ctx->verify``, ``valid?``.
+_CALLED_PATTERN = (
+    r"^\$?[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::|->|\?\.|&\.|#)[$#]?[A-Za-z_][A-Za-z0-9_]*)*[!?]?\Z"
+)
+
+# What a passing check does: it returns (and raises otherwise), or answers so.
+GATE_PASSES: tuple[str, ...] = (
+    "returns", "true", "false", "null", "zero", "one", "nonnegative",
+)
 
 # One sentence, one line, stated in full.
 _SENTENCE_PATTERN = r"^(?=\S)[^\r\n]{10,1000}(?<=\S)\Z"
@@ -619,6 +636,107 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             _WRAPPERS,
             _PROPERTY,
         ),
+    ),
+
+    # -- One function read whole (never credits a for-all clause) --
+    AssertionTypeSpec(
+        name="function_gated",
+        soundness="function_invariant",
+        description=(
+            "One function gives its caller nothing, and makes no call you did "
+            "not list in `before`, until the `check` it makes has passed on "
+            "the value `source` describes. Every caller runs the function's "
+            "own code, so it holds however the function is reached and needs "
+            "no list of callers. The function's statements are read from the "
+            "first: until the check each may only give a new name a value, "
+            "refuse, or make a listed call; the check is made on every way "
+            "through, and where it does not pass the function ends. Whatever "
+            "the check cannot read fails it, with no exceptions to declare, so "
+            "put the check at the head of the function. Python, JavaScript, "
+            "TypeScript, Go, Java, C#, Rust, PHP, Ruby, Kotlin, Swift, C and "
+            "C++. It does not show that the check refuses what it should "
+            "(submit a test_attested beside it that sees a bad value refused), "
+            "nor that no other function does the same thing unchecked, so it "
+            "covers a clause about what this function does, bound to it with "
+            "`covers`, and never a for-all clause."
+        ),
+        params=(
+            _FILE,
+            ParamSpec(
+                "function",
+                "The function, defined once in the file; a method is `Owner.name`.",
+                example="Orders.approve",
+                pattern=_CALLED_PATTERN,
+            ),
+            ParamSpec(
+                "check",
+                "The call that decides, as the function writes it.",
+                example="self.policy.check",
+                pattern=_CALLED_PATTERN,
+            ),
+            ParamSpec(
+                "argument",
+                "Which argument of the check is the value checked: an index "
+                "from 0, a keyword's name, or `receiver` for the value the "
+                "check is called on. Given together with `source`; both are "
+                "left out only where the check is given nothing.",
+                required=False,
+                example="0",
+                pattern=r"^(?:\d{1,2}|[A-Za-z_][A-Za-z0-9_]*)\Z",
+            ),
+            ParamSpec(
+                "source",
+                "The names and literals the checked value is made of, in the "
+                "order the code reads them, never an expression: `normalise("
+                "request.cert)` is [\"normalise\", \"request.cert\"]. A value "
+                "taken out of another names its place, as \"[1]\" or \".cert\".",
+                required=False,
+                example='["normalise", "request.cert"]',
+                structure="array", min_items=1, item_pattern=r"^(?=\S)[^\r\n]{1,200}(?<=\S)\Z",
+            ),
+            ParamSpec(
+                "passes",
+                "What the check does where it passes: `returns` (the default: "
+                "it raises otherwise), or the answer it gives. One of "
+                + ", ".join(GATE_PASSES) + ".",
+                required=False,
+                example="true",
+                pattern="^(?:" + "|".join(GATE_PASSES) + r")\Z",
+            ),
+            ParamSpec(
+                "on_refusal",
+                "What the function returns where the check does not pass, when "
+                "it neither raises nor returns the error: a literal, or "
+                "`nothing`.",
+                required=False,
+                example="nothing",
+                pattern=r"^(?=\S)[^\r\n]{1,200}(?<=\S)\Z",
+            ),
+            ParamSpec(
+                "before",
+                "The calls the function may make before the check has passed, "
+                "by name. Each is part of the claim and is reviewed.",
+                required=False,
+                example='["log.info"]',
+                structure="array", item_pattern=_CALLED_PATTERN,
+            ),
+            ParamSpec(
+                "property",
+                "One sentence stating what the check protects in this "
+                "function. Read by the semantic review, never by the "
+                "mechanical check.",
+                example="An order is approved only after the approver's role has been checked.",
+                pattern=_SENTENCE_PATTERN,
+            ),
+        ),
+        example={
+            "file": "src/orders/approve.py",
+            "function": "Orders.approve",
+            "check": "self.policy.check",
+            "argument": "0",
+            "source": ["request.user"],
+            "property": "An order is approved only after the approver's role has been checked.",
+        },
     ),
 
     # -- Code structure --
@@ -1092,7 +1210,7 @@ def soundness_of(name: str) -> str:
 
 
 def soundness_rank_of(name: str) -> int:
-    """The declared class's rank, weakest 0 to strongest 4."""
+    """The declared class's rank, weakest 0 to strongest 5."""
     return SOUNDNESS_RANK[soundness_of(name)]
 
 
@@ -1147,9 +1265,9 @@ def format_compact() -> str:
     """
     lines = []
     for cls, members in _types_by_class():
-        lines.append(f"  [{cls}]")
+        lines.append(f"[{cls}]")
         for t in members:
-            line = f"  - {t.name}({', '.join(t.required_params)})"
+            line = f"- {t.name}({', '.join(t.required_params)})"
             if t.optional_params:
                 line += f" [opt: {', '.join(t.optional_params)}]"
             lines.append(line)

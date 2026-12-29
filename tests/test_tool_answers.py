@@ -109,6 +109,6 @@ def test_every_tool_the_readme_lists_exists() -> None:
     missing = sorted(listed - registered - {
         # the soundness-class table's first column
         "presence", "under_approximating_scan", "existential_witness",
-        "sound_over_approximation", "by_construction",
+        "function_invariant", "sound_over_approximation", "by_construction",
     })
     assert not missing, f"the README lists tools the server does not register: {missing}"
