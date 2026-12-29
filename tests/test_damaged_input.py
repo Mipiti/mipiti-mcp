@@ -25,7 +25,7 @@ KEY = Ed25519PrivateKey.from_private_bytes(b"\x07" * 32)
 CITE = {"path": "a/b.py", "lines": "1-2", "digest": "a" * 64}
 ASKED = {"model_id": "m", protect.EVIDENCE_FOR: {"id": "C1", "text": "t"},
          "assertions": [{"type": "file_exists", "description": "d", "params": {
-             "file": "a/b.py", "allowlist": [{"file": "a", "site": "3"}]}}],
+             "file": "a/b.py", "allowlist": [{"file": "a", "site": "cd" * 32 + "@7.1-9.4"}]}}],
          "evidence": {"paths": ["a/b.py"], "cites": [CITE],
                       "said": {"kind": "quote", "text": "q"}},
          "checked_locations": [{"file": "a/b.py", "start_line": 1, "end_line": 2}],

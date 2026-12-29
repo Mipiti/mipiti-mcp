@@ -484,21 +484,26 @@ _SINKS = ParamSpec(
 _ALLOWLIST = ParamSpec(
     "allowlist",
     "Reviewed exceptions, each `{file, site, callee, reason, reviewed_by}`; "
-    "`site` is the line number of the flagged site. Every entry must "
-    "match a site the check flags -- a stale entry fails the check -- and "
+    "`mipiti-verify sites <file holding the assertion>` prints an entry for "
+    "each flagged site, whose `site` is the digest of the function the call "
+    "stands in and its place there, never a line number; a review adds the "
+    "reason and the reviewer. Every entry must "
+    "match a site the check flags -- one whose function changed since is "
+    "stale and fails the check -- and "
     "the allowlist content is part of the evidence hash, so an edit reopens "
     "review.",
     required=False,
-    example='[{"file": "src/db/admin.py", "site": "42", "callee": "execute", '
-            '"reason": "table name from a fixed enum", "reviewed_by": "a.reviewer"}]',
+    example='[{"file": "src/db/admin.py", "site": '
+            '"9f2c4e61b7d80a35c1e94f7260bd8a13e5f07c942b6d18a3f4c05e7b91d2a686@3.4-3.29", '
+            '"callee": "execute", "reason": "table name from a fixed enum", "reviewed_by": "a.reviewer"}]',
     structure="array", required_keys=("file", "site", "callee", "reason", "reviewed_by"),
-    # A line number, because that is what a run resolves an entry against. The
-    # form is declared rather than described so a submission naming a symbol is
-    # refused where it is written, instead of by a check that cannot place it.
-    # Zero padding is accepted because the run accepts it: refusing here what
-    # the honoured route allows is the same divergence in the other direction.
-    # The platform receives it encrypted, as it does every place in the code.
-    key_patterns=(("site", r"(?:0*[1-9][0-9]*|mp1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{16,})$"),),
+    # The form `code_refs.SITE` takes, because that is what a run resolves an
+    # entry against. It is declared rather than described so a submission
+    # naming a symbol or a line is refused where it is written, instead of by a
+    # check that cannot place it. The platform receives it encrypted, as it
+    # does every place in the code.
+    key_patterns=(("site", r"(?:[0-9a-f]{64}@[1-9]\d*\.\d+-[1-9]\d*\.\d+"
+                           r"|mp1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{16,})$"),),
 )
 _WRAPPERS = ParamSpec(
     "wrappers",

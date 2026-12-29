@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from mipiti_mcp import code_refs
 from mipiti_mcp.assertion_types import (
     ASSERTION_TYPES,
     MECHANISM_KINDS,
@@ -19,7 +20,7 @@ from mipiti_mcp.assertion_types import (
     validate_param_formats,
 )
 
-
+SITE = "cd" * 32 + "@7.1-9.4"
 GOOD = [
     "app/auth.py::require_token",
     "app/auth.py::Auth.require_token",
@@ -165,7 +166,7 @@ def test_safe_forms_is_a_non_empty_subset_without_repeats():
 
 
 def test_allowlist_entries_carry_a_reviewed_reason():
-    entry = {"file": "src/db/admin.py", "site": "42", "callee": "execute",
+    entry = {"file": "src/db/admin.py", "site": SITE, "callee": "execute",
              "reason": "table name from a fixed enum", "reviewed_by": "a.reviewer"}
     assert validate_param_formats("sink_default_deny", {**_SDD, "allowlist": [entry]}) == []
     for missing in ("file", "site", "callee", "reason", "reviewed_by"):
@@ -402,18 +403,21 @@ def _allowlisted(site):
     })
 
 
-@pytest.mark.parametrize("site", ["42", "1", "10345", "042", " 42 "])
-def test_a_line_number_locates_an_allowlisted_site(site):
-    """Padded and surrounded forms included: a run parses the value as an
-    integer after stripping it, so refusing them here would refuse what the
-    honoured route accepts — the same divergence, pointing the other way."""
+@pytest.mark.parametrize("site", [SITE, f" {SITE} ", "mp1.0a1b2c3d." + "A" * 16])
+def test_the_code_around_a_call_locates_an_allowlisted_site(site):
     assert _allowlisted(site) == []
 
 
-@pytest.mark.parametrize("site", ["handle_request", "app.py::handle", "0", "-3", "4.2", "", "  "])
-def test_anything_that_is_not_a_line_number_is_refused_where_it_is_written(site):
-    """A run resolves an allowlist entry against the line it flagged, so an
-    entry naming anything else matches no site and fails the check. Refusing it
+def test_the_form_published_is_the_form_encrypted():
+    """What the schema takes in clear is what the path key encrypts."""
+    pattern = dict(next(p for p in _schema_specs("sink_default_deny") if p.name == "allowlist").key_patterns)["site"]
+    assert pattern.startswith(f"(?:{code_refs.SITE.pattern}|") and code_refs.SITE.fullmatch(SITE)
+
+
+@pytest.mark.parametrize("site", ["42", "handle_request", "app.py::handle", "0", SITE[:64], SITE + "x", "", "  "])
+def test_anything_else_is_refused_where_it_is_written(site):
+    """A run resolves an allowlist entry against the code around the call, so
+    an entry naming anything else matches no site and fails the check. Refusing it
     at submission names the key; refusing it at run time names a stale entry,
     which sends the reader to the wrong problem."""
     errors = [e for e in _allowlisted(site) if "'allowlist'" in e]
@@ -443,14 +447,17 @@ def test_the_published_schema_carries_the_key_constraint():
     published = param["item_schema"]["key_patterns"]["site"]
     assert published == dict(next(p for p in spec.params if p.name == "allowlist")
                              .key_patterns)["site"]
-    # A line, or the line encrypted; never a symbol.
-    for good in ("42", "007", "mp1.0a1b2c3d." + "A" * 16):
+    # The code around the call, or that encrypted; never a symbol or a line.
+    for good in (SITE, "mp1.0a1b2c3d." + "A" * 16):
         assert re.match(published, good), good
-    for bad in ("0", "render", "mp1.x", "42 "):
+    for bad in ("42", "render", "mp1.x", SITE + " "):
         assert not re.match(published, bad), bad
+
+
+def _schema_specs(type_name):
+    return next(t for t in ASSERTION_TYPES if t.name == type_name).params
 
 
 def _schema_params(type_name):
     from mipiti_mcp.assertion_types import _describe_param
-    spec = next(t for t in ASSERTION_TYPES if t.name == type_name)
-    return [_describe_param(p) for p in spec.params]
+    return [_describe_param(p) for p in _schema_specs(type_name)]
