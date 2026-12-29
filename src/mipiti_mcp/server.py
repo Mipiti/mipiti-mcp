@@ -4246,14 +4246,15 @@ async def get_assertion_types(
 # examples, is one get_assertion_types call away.
 _SUBMIT_ASSERTIONS_DOC = f"""\
 Typed claims on a control, assumption or functional test; CI checks later.
-get_assertion_types has it all as data.
+get_assertion_types has it all.
 
 By class, strongest first: name(required) [opt: optional]
 {format_compact()}
 
 Each: type, params, description, repo ("<owner>/<repo>" or "no_repo"), covers
 (never in params): the CO-NN or cls_ ids proved. A for-all clause takes only
-typed_boundary (sinks accept one type), else sink_default_deny, with covers.
+typed_boundary (sinks accept one boundary type), else sink_default_deny, with
+covers.
 """
 
 _COVERS_IN_PARAMS = (
