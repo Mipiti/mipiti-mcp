@@ -157,9 +157,10 @@ SAFE_FORMS: tuple[str, ...] = (
                           # occupies
 )
 
-# What a declared sink is: something called. A place that is stored into is
-# none, since a value also reaches it where no store is written.
-SINK_KINDS: tuple[str, ...] = ("call", "constructor", "macro")
+# What a declared sink is. In software, something called: a place that is
+# stored into is none, since a value also reaches it where no store is
+# written. In a hardware description, ``assign``: a signal or a port.
+SINK_KINDS: tuple[str, ...] = ("call", "constructor", "macro", "assign")
 
 # A scope entry: a repo-relative path, directory or glob. Not absolute, no
 # ``..`` segment, no leading or trailing whitespace, one line.
@@ -485,8 +486,12 @@ _SINKS = ParamSpec(
     "`{callee, kind?, positions?}`: `callee` is the leaf name of the call, "
     "constructor or macro, matched "
     "on any receiver; `kind` is one of " + ", ".join(SINK_KINDS) + " (default "
-    "call). A place that is stored into (`page.innerHTML = x`) is no sink: "
-    "name the function the value goes through. "
+    "call). A place that is stored into in software (`page.innerHTML = x`) is "
+    "no sink: name the function the value goes through. In a hardware "
+    "description a sink is a signal or a port, by its plain name with kind "
+    "`assign` and no `positions`, and every value it is given anywhere in the "
+    "scope is judged; to follow a value through another signal or an output "
+    "port, declare that one too. "
     "`positions` lists the guarded argument positions (0-based index or "
     "keyword name), every position when omitted. Sound modulo this list: a "
     "sink reached under a name absent from `sinks` and `wrappers` is not "
@@ -596,8 +601,12 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             "vocabulary accepts or is an allowlisted site with a reviewed "
             "reason; every site the check could not classify counts as a "
             "violation; a scope that matches nothing proves nothing. A sink is "
-            "a call, a constructor or a macro, a scope holding a hardware "
-            "description fails the check, and "
+            "a call, a constructor or a macro in software, and a signal or a "
+            "port in a hardware description, where every use of its name is "
+            "judged and one that is not understood is a violation; software "
+            "and a hardware description take a scope each, and what the files "
+            "do not hold (a test bench, a macro the build sets) is not seen. "
+            "In software, "
             "wrappers in scope that forward a parameter into a guarded "
             "position are sinks too. Sound modulo the sink list: a sink "
             "reached under a name absent from `sinks` and `wrappers` is not "

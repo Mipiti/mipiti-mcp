@@ -152,8 +152,8 @@ def test_scope_must_be_a_non_empty_array():
 def test_sinks_need_a_callee_and_a_known_kind():
     assert "lacks 'callee'" in _one("sink_default_deny", {"sinks": [{"kind": "call"}]})
     assert "is not an object" in _one("sink_default_deny", {"sinks": ["execute"]})
-    # A place that is stored into, or a module that is placed, is not called.
-    for kind in ("assign", "instantiate", "store"):
+    # What a placed module is given it is given at its ports, by `assign`.
+    for kind in ("instantiate", "store"):
         assert "'kind' is not one of" in _one("sink_default_deny", {"sinks": [{"callee": "x", "kind": kind}]})
     for kind in SINK_KINDS:
         assert validate_param_formats("sink_default_deny", {**_SDD, "sinks": [{"callee": "x", "kind": kind}]}) == []
