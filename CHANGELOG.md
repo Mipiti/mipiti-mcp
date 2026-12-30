@@ -9,6 +9,19 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.129.0] - 2026-12-30
+
+### Added
+
+- **Added:** `function_gated`, an assertion that one named function gives nothing and does nothing you did not list until its check has passed. It needs the `mipiti-verify` release that adds the type. (#455)
+- **Added:** a `sink_default_deny` sink in a hardware description is a signal or a port, declared with kind `assign`. (#455)
+
+### Changed
+
+- Bump actions/create-github-app-token from 3.4.0 to 3.5.0 in the github-actions group (#451)
+- **Breaking:** the `site` of an `allowlist` entry is what `mipiti-verify sites` prints for the call, never a line number. (#455)
+- **Breaking:** in software a sink is a call, a constructor or a macro. A place that is stored into, and the kind `instantiate`, are no longer accepted. `typed_boundary` no longer takes a hardware description. (#455)
+
 ## [0.128.1] - 2026-12-27
 
 ### Fixed
