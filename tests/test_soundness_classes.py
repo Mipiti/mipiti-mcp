@@ -42,6 +42,7 @@ EXPECTED = {
     },
     "under_approximating_scan": {"pattern_matches", "pattern_absent", "no_plaintext_secret"},
     "existential_witness": {"test_attested"},
+    "function_invariant": {"function_gated"},
     "sound_over_approximation": {"sink_default_deny"},
     "by_construction": {"typed_boundary"},
 }
@@ -52,10 +53,11 @@ def test_vocabulary_is_closed_and_ordered_weakest_to_strongest():
         "presence",
         "under_approximating_scan",
         "existential_witness",
+        "function_invariant",
         "sound_over_approximation",
         "by_construction",
     )
-    assert [SOUNDNESS_RANK[c] for c in SOUNDNESS_CLASSES] == [0, 1, 2, 3, 4]
+    assert [SOUNDNESS_RANK[c] for c in SOUNDNESS_CLASSES] == [0, 1, 2, 3, 4, 5]
     assert SOUND_CLASSES == SOUNDNESS_CLASSES[-2:]
     assert set(SOUNDNESS_MEANING) == set(SOUNDNESS_CLASSES)
     for meaning in SOUNDNESS_MEANING.values():
@@ -65,7 +67,7 @@ def test_vocabulary_is_closed_and_ordered_weakest_to_strongest():
 def test_every_type_declares_exactly_one_class():
     names = {t.name for t in ASSERTION_TYPES}
     assert names == set().union(*EXPECTED.values())
-    assert len(ASSERTION_TYPES) == 30
+    assert len(ASSERTION_TYPES) == 31
     for t in ASSERTION_TYPES:
         assert t.soundness in SOUNDNESS_CLASSES, t.name
         assert SOUNDNESS_BY_TYPE[t.name] == t.soundness
@@ -79,8 +81,9 @@ def test_class_table(cls):
 def test_lookups():
     assert soundness_of("test_exists") == "presence"
     assert soundness_of("test_attested") == "existential_witness"
-    assert soundness_rank_of("typed_boundary") == 4
-    assert soundness_rank_of("sink_default_deny") == 3
+    assert soundness_rank_of("typed_boundary") == 5
+    assert soundness_rank_of("sink_default_deny") == 4
+    assert soundness_rank_of("function_gated") == 3
     with pytest.raises(KeyError):
         soundness_of("test_passes")
     assert SOUND_TYPES == ("typed_boundary", "sink_default_deny")
@@ -125,8 +128,8 @@ def test_the_catalogue_as_data_carries_the_class():
         assert entry["soundness"] == SOUNDNESS_BY_TYPE[entry["type"]]
     classes = describe_soundness_classes()
     assert [c["name"] for c in classes] == list(SOUNDNESS_CLASSES)
-    assert [c["rank"] for c in classes] == [0, 1, 2, 3, 4]
-    assert [c["credits_for_all"] for c in classes] == [False, False, False, True, True]
+    assert [c["rank"] for c in classes] == [0, 1, 2, 3, 4, 5]
+    assert [c["credits_for_all"] for c in classes] == [False, False, False, False, True, True]
     assert all(c["meaning"] for c in classes)
 
 
@@ -201,7 +204,9 @@ def test_the_sound_types_describe_the_fact_and_the_residual(name):
     d = spec.description
     assert "scope" in d and "allowlist" in d.lower()
     assert "proves nothing" in d          # vacuous scope
-    assert "hardware" in d.lower()        # HDL is first-class
+    said = {"typed_boundary": "a scope holding a hardware description fails the check",
+            "sink_default_deny": "a signal or a port in a hardware description"}
+    assert said[name] in d
     assert "covers" in d
     assert "mipiti-verify" not in d       # the fact, not a tool
 
@@ -215,11 +220,24 @@ def test_by_construction_is_stated_first_and_states_its_residual():
     assert "prefer typed_boundary" in sdd.description
 
 
+def test_one_function_read_whole_is_no_proof_about_every_site():
+    """It names one file and one function, so it is no sound witness, and its
+    description says what it leaves open."""
+    spec = next(t for t in ASSERTION_TYPES if t.name == "function_gated")
+    assert spec.soundness == "function_invariant" and spec.name not in SOUND_TYPES
+    assert spec.required_params == ["file", "function", "check", "property"]
+    assert "never a for-all clause" in spec.description
+    assert "test_attested" in spec.description       # whether the check refuses
+    assert "no other function" in spec.description   # nothing beyond this one
+    assert "mipiti-verify" not in spec.description
+    assert "any other function" in SOUNDNESS_MEANING["function_invariant"]
+
+
 async def test_get_assertion_types_returns_the_vocabulary():
     from mipiti_mcp import server
 
     out = await server.get_assertion_types(server_version="x")
-    assert out["count"] == 30
+    assert out["count"] == 31
     assert [c["name"] for c in out["soundness_classes"]] == list(SOUNDNESS_CLASSES)
     assert out["sound_classes"] == list(SOUND_CLASSES)
     assert out["covers"] == {"pattern": at.COVERS_PATTERN, "max": at.COVERS_MAX}

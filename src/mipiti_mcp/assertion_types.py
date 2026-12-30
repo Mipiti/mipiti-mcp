@@ -33,6 +33,7 @@ SOUNDNESS_CLASSES: tuple[str, ...] = (
     "presence",
     "under_approximating_scan",
     "existential_witness",
+    "function_invariant",
     "sound_over_approximation",
     "by_construction",
 )
@@ -55,6 +56,11 @@ SOUNDNESS_MEANING: dict[str, str] = {
         "a signed statement that a named execution ran and passed at this "
         "commit. Proves the path it drove and nothing beyond it."
     ),
+    "function_invariant": (
+        "every way through one named function was read, and what is stated of "
+        "it holds on all of them, for any caller. Says nothing about any other "
+        "function, so it never credits a claim about every site."
+    ),
     "sound_over_approximation": (
         "every site in a declared scope that can violate the property was "
         "enumerated, and each is a declared safe form or a reviewed exception. "
@@ -69,8 +75,8 @@ SOUNDNESS_MEANING: dict[str, str] = {
 
 # The classes that can credit a clause quantified over every entry of a
 # surface (a for-all clause). A witness of any weaker class proves at most
-# the path it drove, so it can only ever credit an existential clause; an
-# attestation is a responsible party's claim and never substitutes.
+# the path it drove or the one function it read, so it never credits such a
+# clause; an attestation is a responsible party's claim and never substitutes.
 SOUND_CLASSES: tuple[str, ...] = ("sound_over_approximation", "by_construction")
 
 
@@ -142,8 +148,7 @@ MECHANISM_PATTERN = (
 SAFE_FORMS: tuple[str, ...] = (
     "literal",            # a literal at the position
     "named_constant",     # a name bound once, at module / class / package
-                          # scope, to a literal; an HDL parameter, localparam
-                          # or constant
+                          # scope, to a literal
     "literal_concat",     # a concatenation whose every operand is safe; a
                           # template with any expression part is a violation
     "parameter_binding",  # a data structure written at the site, carrying
@@ -152,19 +157,29 @@ SAFE_FORMS: tuple[str, ...] = (
                           # occupies
 )
 
-# What a declared sink is. Software and hardware sources are covered by the
-# same vocabulary: ``assign`` is a store to a named target (an HDL blocking
-# or non-blocking assignment, a field store) and ``instantiate`` a module
-# instantiation or ``new``.
-SINK_KINDS: tuple[str, ...] = ("call", "constructor", "macro", "assign", "instantiate")
+# What a declared sink is. In software, something called: a place that is
+# stored into is none, since a value also reaches it where no store is
+# written. In a hardware description, ``assign``: a signal or a port.
+SINK_KINDS: tuple[str, ...] = ("call", "constructor", "macro", "assign")
 
 # A scope entry: a repo-relative path, directory or glob. Not absolute, no
 # ``..`` segment, no leading or trailing whitespace, one line.
 SCOPE_ENTRY_PATTERN = r"^(?!/)(?!\.\.(?:/|$))(?!\s)(?:(?!/\.\.(?:/|$))[^\r\n])*[^\s]\Z"
 
 # A type or callee name, optionally qualified (``pkg.Type``, ``ns::Type``);
-# a leading ``$`` admits HDL system tasks.
+# a leading ``$`` is part of a name in JavaScript.
 _NAME_PATTERN = r"^\$?[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::)\$?[A-Za-z_][A-Za-z0-9_]*)*\Z"
+
+# A function as code names it: ``check``, ``Owner.check``, ``self.policy.check``,
+# ``Owner::new``, ``ctx->verify``, ``valid?``.
+_CALLED_PATTERN = (
+    r"^\$?[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::|->|\?\.|&\.|#)[$#]?[A-Za-z_][A-Za-z0-9_]*)*[!?]?\Z"
+)
+
+# What a passing check does: it returns (and raises otherwise), or answers so.
+GATE_PASSES: tuple[str, ...] = (
+    "returns", "true", "false", "null", "zero", "one", "nonnegative",
+)
 
 # One sentence, one line, stated in full.
 _SENTENCE_PATTERN = r"^(?=\S)[^\r\n]{10,1000}(?<=\S)\Z"
@@ -469,10 +484,14 @@ _SINKS = ParamSpec(
     "sinks",
     "The sinks through which the property could be violated, each "
     "`{callee, kind?, positions?}`: `callee` is the leaf name of the call, "
-    "constructor, macro, assignment target or instantiated module, matched "
+    "constructor or macro, matched "
     "on any receiver; `kind` is one of " + ", ".join(SINK_KINDS) + " (default "
-    "call; `assign` is a store to a named target such as an HDL blocking or "
-    "non-blocking assignment, `instantiate` a module instantiation or `new`); "
+    "call). A place that is stored into in software (`page.innerHTML = x`) is "
+    "no sink: name the function the value goes through. In a hardware "
+    "description a sink is a signal or a port, by its plain name with kind "
+    "`assign` and no `positions`, and every value it is given anywhere in the "
+    "scope is judged; to follow a value through another signal or an output "
+    "port, declare that one too. "
     "`positions` lists the guarded argument positions (0-based index or "
     "keyword name), every position when omitted. Sound modulo this list: a "
     "sink reached under a name absent from `sinks` and `wrappers` is not "
@@ -484,21 +503,26 @@ _SINKS = ParamSpec(
 _ALLOWLIST = ParamSpec(
     "allowlist",
     "Reviewed exceptions, each `{file, site, callee, reason, reviewed_by}`; "
-    "`site` is the line number of the flagged site. Every entry must "
-    "match a site the check flags -- a stale entry fails the check -- and "
+    "`mipiti-verify sites <file holding the assertion>` prints an entry for "
+    "each flagged site, whose `site` is the digest of the function the call "
+    "stands in and its place there, never a line number; a review adds the "
+    "reason and the reviewer. Every entry must "
+    "match a site the check flags -- one whose function changed since is "
+    "stale and fails the check -- and "
     "the allowlist content is part of the evidence hash, so an edit reopens "
     "review.",
     required=False,
-    example='[{"file": "src/db/admin.py", "site": "42", "callee": "execute", '
-            '"reason": "table name from a fixed enum", "reviewed_by": "a.reviewer"}]',
+    example='[{"file": "src/db/admin.py", "site": '
+            '"9f2c4e61b7d80a35c1e94f7260bd8a13e5f07c942b6d18a3f4c05e7b91d2a686@3.4-3.29", '
+            '"callee": "execute", "reason": "table name from a fixed enum", "reviewed_by": "a.reviewer"}]',
     structure="array", required_keys=("file", "site", "callee", "reason", "reviewed_by"),
-    # A line number, because that is what a run resolves an entry against. The
-    # form is declared rather than described so a submission naming a symbol is
-    # refused where it is written, instead of by a check that cannot place it.
-    # Zero padding is accepted because the run accepts it: refusing here what
-    # the honoured route allows is the same divergence in the other direction.
-    # The platform receives it encrypted, as it does every place in the code.
-    key_patterns=(("site", r"(?:0*[1-9][0-9]*|mp1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{16,})$"),),
+    # The form `code_refs.SITE` takes, because that is what a run resolves an
+    # entry against. It is declared rather than described so a submission
+    # naming a symbol or a line is refused where it is written, instead of by a
+    # check that cannot place it. The platform receives it encrypted, as it
+    # does every place in the code.
+    key_patterns=(("site", r"(?:[0-9a-f]{64}@[1-9]\d*\.\d+-[1-9]\d*\.\d+"
+                           r"|mp1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{16,})$"),),
 )
 _WRAPPERS = ParamSpec(
     "wrappers",
@@ -532,17 +556,18 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             "the declared `constructors`, and every construction site of that "
             "type in scope receives only literal or named-constant arguments "
             "or is an allowlisted site with a reviewed reason; the sink cannot "
-            "be reached with a value built any other way. Software and "
-            "hardware sources alike: a sink is a call, a constructor, a macro, "
-            "a store to a named target or a module instantiation. The strongest "
+            "be reached with a value built any other way. A sink is a call, a "
+            "constructor or a macro; a scope holding a hardware description "
+            "fails the check. The strongest "
             "class: state it first when a clause ranges over every entry of a "
             "surface, and bind it to that clause with `covers`. Residual: "
             "construction is tracked by name -- a value counts as constructed "
-            "when it is a call to a declared constructor or a name bound once "
-            "to one -- and a signed construction statement from your own "
-            "build (a probe that builds the type from a non-literal and must "
-            "fail to compile) upgrades that residual. Every unclassifiable "
-            "site is a violation; a scope that matches nothing proves nothing."
+            "when it is a call to a declared constructor or a name that can "
+            "only hold one; in C++ make it through a function, since a "
+            "constructor can run where no call is written -- and a signed "
+            "construction statement from your own build (a probe that builds "
+            "the type from a non-literal and must fail to compile) upgrades "
+            "that residual. Every unclassifiable site is a violation; a scope that matches nothing proves nothing."
         ),
         params=(
             _SCOPE,
@@ -575,10 +600,13 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             "receives, at each guarded position, only a form the `safe_forms` "
             "vocabulary accepts or is an allowlisted site with a reviewed "
             "reason; every site the check could not classify counts as a "
-            "violation; a scope that matches nothing proves nothing. Software "
-            "and hardware sources alike: a sink is a call, a constructor, a "
-            "macro, a store to a named target (an HDL blocking or non-blocking "
-            "assignment, a field store) or a module instantiation, and "
+            "violation; a scope that matches nothing proves nothing. A sink is "
+            "a call, a constructor or a macro in software, and a signal or a "
+            "port in a hardware description, where every use of its name is "
+            "judged and one that is not understood is a violation; software "
+            "and a hardware description take a scope each, and what the files "
+            "do not hold (a test bench, a macro the build sets) is not seen. "
+            "In software, "
             "wrappers in scope that forward a parameter into a guarded "
             "position are sinks too. Sound modulo the sink list: a sink "
             "reached under a name absent from `sinks` and `wrappers` is not "
@@ -595,8 +623,9 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
                 "safe_forms",
                 "The forms accepted at a guarded position, a non-empty subset "
                 "of " + ", ".join(SAFE_FORMS) + ": `literal`; `named_constant` "
-                "(a name bound once at module, class or package scope to a "
-                "literal, or an HDL parameter, localparam or constant); "
+                "(a name that can only be a literal the same file writes: "
+                "declared once as a constant the language lets nothing "
+                "change, and only read); "
                 "`literal_concat` (every operand safe; a template with any "
                 "expression part is a violation); `parameter_binding` (a data "
                 "structure written at the site, carrying the data beside a "
@@ -614,6 +643,110 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             _WRAPPERS,
             _PROPERTY,
         ),
+    ),
+
+    # -- One function read whole (never credits a for-all clause) --
+    AssertionTypeSpec(
+        name="function_gated",
+        soundness="function_invariant",
+        description=(
+            "One function gives its caller nothing, and makes no call you did "
+            "not list in `before`, until the `check` it makes has passed on "
+            "the value `source` describes. Every caller runs the function's "
+            "own code, so it holds however the function is reached and needs "
+            "no list of callers. The function's statements are read from the "
+            "first: until the check each may only give a new name a value, "
+            "refuse, or make a listed call; the check is made on every way "
+            "through, and where it does not pass the function ends. Whatever "
+            "the check cannot read fails it, with no exceptions to declare, so "
+            "put the check at the head of the function. The check must have "
+            "answered: await it, compare its answer whole (`=== true`, `is "
+            "True`), or define it in the same file as giving its answer at "
+            "once; in Kotlin have it answer rather than raise. Python, "
+            "JavaScript, TypeScript, Go, Java, C#, Rust, PHP, Ruby, Kotlin "
+            "and Swift; C and C++ are refused. It does not show that the "
+            "check refuses what it should (submit a test_attested beside it "
+            "that sees a bad value refused), nor that no other function does "
+            "the same thing unchecked, so it covers a clause about what this function does, bound to it with "
+            "`covers`, and never a for-all clause."
+        ),
+        params=(
+            _FILE,
+            ParamSpec(
+                "function",
+                "The function, defined once in the file; a method is `Owner.name`.",
+                example="Orders.approve",
+                pattern=_CALLED_PATTERN,
+            ),
+            ParamSpec(
+                "check",
+                "The call that decides, as the function writes it.",
+                example="self.policy.check",
+                pattern=_CALLED_PATTERN,
+            ),
+            ParamSpec(
+                "argument",
+                "Which argument of the check is the value checked: an index "
+                "from 0, a keyword's name, or `receiver` for the value the "
+                "check is called on. Given together with `source`; both are "
+                "left out only where the check is given nothing.",
+                required=False,
+                example="0",
+                pattern=r"^(?:\d{1,2}|[A-Za-z_][A-Za-z0-9_]*)\Z",
+            ),
+            ParamSpec(
+                "source",
+                "The names and literals the checked value is made of, in the "
+                "order the code reads them, never an expression: `normalise("
+                "request.cert)` is [\"normalise\", \"request.cert\"]. A value "
+                "taken out of another names its place, as \"[1]\" or \".cert\".",
+                required=False,
+                example='["normalise", "request.cert"]',
+                structure="array", min_items=1, item_pattern=r"^(?=\S)[^\r\n]{1,200}(?<=\S)\Z",
+            ),
+            ParamSpec(
+                "passes",
+                "What the check does where it passes: `returns` (the default: "
+                "it raises otherwise), or the answer it gives. One of "
+                + ", ".join(GATE_PASSES) + ".",
+                required=False,
+                example="true",
+                pattern="^(?:" + "|".join(GATE_PASSES) + r")\Z",
+            ),
+            ParamSpec(
+                "on_refusal",
+                "What the function returns where the check does not pass, when "
+                "it neither raises nor returns the error: a literal, or "
+                "`nothing`.",
+                required=False,
+                example="nothing",
+                pattern=r"^(?=\S)[^\r\n]{1,200}(?<=\S)\Z",
+            ),
+            ParamSpec(
+                "before",
+                "The calls the function may make before the check has passed, "
+                "by name. Each is part of the claim and is reviewed.",
+                required=False,
+                example='["log.info"]',
+                structure="array", item_pattern=_CALLED_PATTERN,
+            ),
+            ParamSpec(
+                "property",
+                "One sentence stating what the check protects in this "
+                "function. Read by the semantic review, never by the "
+                "mechanical check.",
+                example="An order is approved only after the approver's role has been checked.",
+                pattern=_SENTENCE_PATTERN,
+            ),
+        ),
+        example={
+            "file": "src/orders/approve.py",
+            "function": "Orders.approve",
+            "check": "self.policy.check",
+            "argument": "0",
+            "source": ["request.user"],
+            "property": "An order is approved only after the approver's role has been checked.",
+        },
     ),
 
     # -- Code structure --
@@ -1087,7 +1220,7 @@ def soundness_of(name: str) -> str:
 
 
 def soundness_rank_of(name: str) -> int:
-    """The declared class's rank, weakest 0 to strongest 4."""
+    """The declared class's rank, weakest 0 to strongest 5."""
     return SOUNDNESS_RANK[soundness_of(name)]
 
 
@@ -1142,9 +1275,9 @@ def format_compact() -> str:
     """
     lines = []
     for cls, members in _types_by_class():
-        lines.append(f"  [{cls}]")
+        lines.append(f"[{cls}]")
         for t in members:
-            line = f"  - {t.name}({', '.join(t.required_params)})"
+            line = f"- {t.name}({', '.join(t.required_params)})"
             if t.optional_params:
                 line += f" [opt: {', '.join(t.optional_params)}]"
             lines.append(line)

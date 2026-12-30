@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from mipiti_mcp import code_refs
 from mipiti_mcp.assertion_types import (
     ASSERTION_TYPES,
     MECHANISM_KINDS,
@@ -19,7 +20,7 @@ from mipiti_mcp.assertion_types import (
     validate_param_formats,
 )
 
-
+SITE = "cd" * 32 + "@7.1-9.4"
 GOOD = [
     "app/auth.py::require_token",
     "app/auth.py::Auth.require_token",
@@ -105,8 +106,8 @@ def test_kinds_are_distinct_lowercase_identifiers():
 # ---------------------------------------------------------------------------
 
 _SDD = {
-    "scope": ["src/db/**/*.py", "rtl/bus.sv"],
-    "sinks": [{"callee": "execute", "positions": [0]}, {"callee": "data_q", "kind": "assign"}],
+    "scope": ["src/db/**/*.py", "src/api/queries.py"],
+    "sinks": [{"callee": "execute", "positions": [0]}, {"callee": "query", "kind": "macro"}],
     "safe_forms": ["parameter_binding", "literal"],
     "property": "Every SQL statement reaches the driver with data bound as parameters.",
 }
@@ -151,7 +152,9 @@ def test_scope_must_be_a_non_empty_array():
 def test_sinks_need_a_callee_and_a_known_kind():
     assert "lacks 'callee'" in _one("sink_default_deny", {"sinks": [{"kind": "call"}]})
     assert "is not an object" in _one("sink_default_deny", {"sinks": ["execute"]})
-    assert "'kind' is not one of" in _one("sink_default_deny", {"sinks": [{"callee": "x", "kind": "store"}]})
+    # What a placed module is given it is given at its ports, by `assign`.
+    for kind in ("instantiate", "store"):
+        assert "'kind' is not one of" in _one("sink_default_deny", {"sinks": [{"callee": "x", "kind": kind}]})
     for kind in SINK_KINDS:
         assert validate_param_formats("sink_default_deny", {**_SDD, "sinks": [{"callee": "x", "kind": kind}]}) == []
 
@@ -165,7 +168,7 @@ def test_safe_forms_is_a_non_empty_subset_without_repeats():
 
 
 def test_allowlist_entries_carry_a_reviewed_reason():
-    entry = {"file": "src/db/admin.py", "site": "42", "callee": "execute",
+    entry = {"file": "src/db/admin.py", "site": SITE, "callee": "execute",
              "reason": "table name from a fixed enum", "reviewed_by": "a.reviewer"}
     assert validate_param_formats("sink_default_deny", {**_SDD, "allowlist": [entry]}) == []
     for missing in ("file", "site", "callee", "reason", "reviewed_by"):
@@ -402,18 +405,21 @@ def _allowlisted(site):
     })
 
 
-@pytest.mark.parametrize("site", ["42", "1", "10345", "042", " 42 "])
-def test_a_line_number_locates_an_allowlisted_site(site):
-    """Padded and surrounded forms included: a run parses the value as an
-    integer after stripping it, so refusing them here would refuse what the
-    honoured route accepts — the same divergence, pointing the other way."""
+@pytest.mark.parametrize("site", [SITE, f" {SITE} ", "mp1.0a1b2c3d." + "A" * 16])
+def test_the_code_around_a_call_locates_an_allowlisted_site(site):
     assert _allowlisted(site) == []
 
 
-@pytest.mark.parametrize("site", ["handle_request", "app.py::handle", "0", "-3", "4.2", "", "  "])
-def test_anything_that_is_not_a_line_number_is_refused_where_it_is_written(site):
-    """A run resolves an allowlist entry against the line it flagged, so an
-    entry naming anything else matches no site and fails the check. Refusing it
+def test_the_form_published_is_the_form_encrypted():
+    """What the schema takes in clear is what the path key encrypts."""
+    pattern = dict(next(p for p in _schema_specs("sink_default_deny") if p.name == "allowlist").key_patterns)["site"]
+    assert pattern.startswith(f"(?:{code_refs.SITE.pattern}|") and code_refs.SITE.fullmatch(SITE)
+
+
+@pytest.mark.parametrize("site", ["42", "handle_request", "app.py::handle", "0", SITE[:64], SITE + "x", "", "  "])
+def test_anything_else_is_refused_where_it_is_written(site):
+    """A run resolves an allowlist entry against the code around the call, so
+    an entry naming anything else matches no site and fails the check. Refusing it
     at submission names the key; refusing it at run time names a stale entry,
     which sends the reader to the wrong problem."""
     errors = [e for e in _allowlisted(site) if "'allowlist'" in e]
@@ -443,14 +449,74 @@ def test_the_published_schema_carries_the_key_constraint():
     published = param["item_schema"]["key_patterns"]["site"]
     assert published == dict(next(p for p in spec.params if p.name == "allowlist")
                              .key_patterns)["site"]
-    # A line, or the line encrypted; never a symbol.
-    for good in ("42", "007", "mp1.0a1b2c3d." + "A" * 16):
+    # The code around the call, or that encrypted; never a symbol or a line.
+    for good in (SITE, "mp1.0a1b2c3d." + "A" * 16):
         assert re.match(published, good), good
-    for bad in ("0", "render", "mp1.x", "42 "):
+    for bad in ("42", "render", "mp1.x", SITE + " "):
         assert not re.match(published, bad), bad
+
+
+_GATED = {
+    "file": "src/orders.py", "function": "Orders.approve", "check": "self.policy.check",
+    "property": "An order is approved only after the approver's role has been checked.",
+}
+
+
+@pytest.mark.parametrize("extra", [
+    {},
+    {"argument": "0", "source": ["request.user"]},
+    {"argument": "receiver", "source": ["parse", "request.cert", "[1]"]},
+    {"argument": "user", "source": ["load", ".cert"], "passes": "true", "on_refusal": "nothing"},
+    {"passes": "null", "on_refusal": "None", "before": ["log.info", "Clock::now", "ctx->trace"]},
+    {"function": "Orders::approve", "check": "policy.valid?"},
+    {"function": "Orders#approve", "check": "this?.policy?.check"},
+    {"check": "$this->policy->check"},
+])
+def test_accepted_gate_claims(extra):
+    params = {**_GATED, **extra}
+    assert missing_required_params("function_gated", params) == []
+    assert validate_param_formats("function_gated", params) == []
+    assert undeclared_errors("function_gated", params) == []
+
+
+@pytest.mark.parametrize("extra, named", [
+    ({"function": "approve(order)"}, "function"),
+    ({"function": ""}, "function"),
+    ({"check": "check(user)"}, "check"),
+    ({"check": "a b"}, "check"),
+    ({"argument": "-1"}, "argument"),
+    ({"argument": "request.user"}, "argument"),
+    ({"source": []}, "source"),
+    ({"source": "request.user"}, "source"),
+    ({"source": ["a\nb"]}, "source"),
+    ({"passes": "maybe"}, "passes"),
+    ({"passes": "true\n"}, "passes"),
+    ({"on_refusal": " "}, "on_refusal"),
+    ({"before": ["log.info(x)"]}, "before"),
+    ({"property": "short"}, "property"),
+    ({"property": "<the property>"}, "property"),
+])
+def test_refused_gate_claims(extra, named):
+    errors = validate_param_formats("function_gated", {**_GATED, **extra})
+    assert len(errors) == 1 and f"'{named}'" in errors[0]
+
+
+def test_a_gate_is_about_a_file_of_the_repository():
+    without = {k: v for k, v in _GATED.items() if k != "file"}
+    assert missing_required_params("function_gated", without)
+    assert undeclared_errors("function_gated", {**without, "target": "feature_description"})
+
+
+def test_the_example_of_a_gate_is_one_that_is_accepted():
+    example = next(t for t in ASSERTION_TYPES if t.name == "function_gated").example
+    assert missing_required_params("function_gated", example) == []
+    assert validate_param_formats("function_gated", example) == []
+
+
+def _schema_specs(type_name):
+    return next(t for t in ASSERTION_TYPES if t.name == type_name).params
 
 
 def _schema_params(type_name):
     from mipiti_mcp.assertion_types import _describe_param
-    spec = next(t for t in ASSERTION_TYPES if t.name == type_name)
-    return [_describe_param(p) for p in spec.params]
+    return [_describe_param(p) for p in _schema_specs(type_name)]
