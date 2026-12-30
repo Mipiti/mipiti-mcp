@@ -204,7 +204,7 @@ def test_the_sound_types_describe_the_fact_and_the_residual(name):
     d = spec.description
     assert "scope" in d and "allowlist" in d.lower()
     assert "proves nothing" in d          # vacuous scope
-    assert "hardware" in d.lower()        # HDL is first-class
+    assert "a scope holding a hardware description fails the check" in d
     assert "covers" in d
     assert "mipiti-verify" not in d       # the fact, not a tool
 

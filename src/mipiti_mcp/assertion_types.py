@@ -148,8 +148,7 @@ MECHANISM_PATTERN = (
 SAFE_FORMS: tuple[str, ...] = (
     "literal",            # a literal at the position
     "named_constant",     # a name bound once, at module / class / package
-                          # scope, to a literal; an HDL parameter, localparam
-                          # or constant
+                          # scope, to a literal
     "literal_concat",     # a concatenation whose every operand is safe; a
                           # template with any expression part is a violation
     "parameter_binding",  # a data structure written at the site, carrying
@@ -158,18 +157,16 @@ SAFE_FORMS: tuple[str, ...] = (
                           # occupies
 )
 
-# What a declared sink is. Software and hardware sources are covered by the
-# same vocabulary: ``assign`` is a store to a named target (an HDL blocking
-# or non-blocking assignment, a field store) and ``instantiate`` a module
-# instantiation or ``new``.
-SINK_KINDS: tuple[str, ...] = ("call", "constructor", "macro", "assign", "instantiate")
+# What a declared sink is: something called. A place that is stored into is
+# none, since a value also reaches it where no store is written.
+SINK_KINDS: tuple[str, ...] = ("call", "constructor", "macro")
 
 # A scope entry: a repo-relative path, directory or glob. Not absolute, no
 # ``..`` segment, no leading or trailing whitespace, one line.
 SCOPE_ENTRY_PATTERN = r"^(?!/)(?!\.\.(?:/|$))(?!\s)(?:(?!/\.\.(?:/|$))[^\r\n])*[^\s]\Z"
 
 # A type or callee name, optionally qualified (``pkg.Type``, ``ns::Type``);
-# a leading ``$`` admits HDL system tasks.
+# a leading ``$`` is part of a name in JavaScript.
 _NAME_PATTERN = r"^\$?[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::)\$?[A-Za-z_][A-Za-z0-9_]*)*\Z"
 
 # A function as code names it: ``check``, ``Owner.check``, ``self.policy.check``,
@@ -486,10 +483,10 @@ _SINKS = ParamSpec(
     "sinks",
     "The sinks through which the property could be violated, each "
     "`{callee, kind?, positions?}`: `callee` is the leaf name of the call, "
-    "constructor, macro, assignment target or instantiated module, matched "
+    "constructor or macro, matched "
     "on any receiver; `kind` is one of " + ", ".join(SINK_KINDS) + " (default "
-    "call; `assign` is a store to a named target such as an HDL blocking or "
-    "non-blocking assignment, `instantiate` a module instantiation or `new`); "
+    "call). A place that is stored into (`page.innerHTML = x`) is no sink: "
+    "name the function the value goes through. "
     "`positions` lists the guarded argument positions (0-based index or "
     "keyword name), every position when omitted. Sound modulo this list: a "
     "sink reached under a name absent from `sinks` and `wrappers` is not "
@@ -554,9 +551,9 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             "the declared `constructors`, and every construction site of that "
             "type in scope receives only literal or named-constant arguments "
             "or is an allowlisted site with a reviewed reason; the sink cannot "
-            "be reached with a value built any other way. Software and "
-            "hardware sources alike: a sink is a call, a constructor, a macro, "
-            "a store to a named target or a module instantiation. The strongest "
+            "be reached with a value built any other way. A sink is a call, a "
+            "constructor or a macro; a scope holding a hardware description "
+            "fails the check. The strongest "
             "class: state it first when a clause ranges over every entry of a "
             "surface, and bind it to that clause with `covers`. Residual: "
             "construction is tracked by name -- a value counts as constructed "
@@ -598,10 +595,9 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
             "receives, at each guarded position, only a form the `safe_forms` "
             "vocabulary accepts or is an allowlisted site with a reviewed "
             "reason; every site the check could not classify counts as a "
-            "violation; a scope that matches nothing proves nothing. Software "
-            "and hardware sources alike: a sink is a call, a constructor, a "
-            "macro, a store to a named target (an HDL blocking or non-blocking "
-            "assignment, a field store) or a module instantiation, and "
+            "violation; a scope that matches nothing proves nothing. A sink is "
+            "a call, a constructor or a macro, a scope holding a hardware "
+            "description fails the check, and "
             "wrappers in scope that forward a parameter into a guarded "
             "position are sinks too. Sound modulo the sink list: a sink "
             "reached under a name absent from `sinks` and `wrappers` is not "
@@ -620,8 +616,7 @@ ASSERTION_TYPES: tuple[AssertionTypeSpec, ...] = (
                 "of " + ", ".join(SAFE_FORMS) + ": `literal`; `named_constant` "
                 "(a name that can only be a literal the same file writes: "
                 "declared once as a constant the language lets nothing "
-                "change, and only read; or an HDL parameter, localparam or "
-                "constant); "
+                "change, and only read); "
                 "`literal_concat` (every operand safe; a template with any "
                 "expression part is a violation); `parameter_binding` (a data "
                 "structure written at the site, carrying the data beside a "

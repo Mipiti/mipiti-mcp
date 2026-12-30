@@ -106,8 +106,8 @@ def test_kinds_are_distinct_lowercase_identifiers():
 # ---------------------------------------------------------------------------
 
 _SDD = {
-    "scope": ["src/db/**/*.py", "rtl/bus.sv"],
-    "sinks": [{"callee": "execute", "positions": [0]}, {"callee": "data_q", "kind": "assign"}],
+    "scope": ["src/db/**/*.py", "src/api/queries.py"],
+    "sinks": [{"callee": "execute", "positions": [0]}, {"callee": "query", "kind": "macro"}],
     "safe_forms": ["parameter_binding", "literal"],
     "property": "Every SQL statement reaches the driver with data bound as parameters.",
 }
@@ -152,7 +152,9 @@ def test_scope_must_be_a_non_empty_array():
 def test_sinks_need_a_callee_and_a_known_kind():
     assert "lacks 'callee'" in _one("sink_default_deny", {"sinks": [{"kind": "call"}]})
     assert "is not an object" in _one("sink_default_deny", {"sinks": ["execute"]})
-    assert "'kind' is not one of" in _one("sink_default_deny", {"sinks": [{"callee": "x", "kind": "store"}]})
+    # A place that is stored into, or a module that is placed, is not called.
+    for kind in ("assign", "instantiate", "store"):
+        assert "'kind' is not one of" in _one("sink_default_deny", {"sinks": [{"callee": "x", "kind": kind}]})
     for kind in SINK_KINDS:
         assert validate_param_formats("sink_default_deny", {**_SDD, "sinks": [{"callee": "x", "kind": kind}]}) == []
 
