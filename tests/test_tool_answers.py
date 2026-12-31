@@ -62,7 +62,7 @@ async def test_a_question_is_answered(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_a_generation_answered_in_prose_wrote_nothing(monkeypatch) -> None:
     _client(monkeypatch, generate_threat_model=ChatResponse(content="Hello."))
-    out = await server.generate_threat_model("v", "A service", _Ctx())
+    out = await server.generate_threat_model("v", "A service", _Ctx(), confirm_estimate=True)
     assert out == {"generated": False, "message": "Hello."}
 
 

@@ -725,25 +725,27 @@ async def generate_threat_model(
     provenance_source_url: str = "",
     model_id: str = "",
     resume_job: str = "",
+    confirm_estimate: bool = False,
 ) -> dict:
     """Only for a system no model covers: a change to a modelled system is
     ``refine_threat_model`` on its model (``get_review_playbook`` without a
     model lists them).
 
-    Generate a threat model from a feature description: trust
-    boundaries, assets (Confidentiality, Integrity, Availability, Usage),
-    capability-defined attackers, the control objective matrix and
-    assumptions. Several steps; progress is reported automatically.
+    Generates a threat model from a feature description.
 
-    **Similar models:** where an existing model covers the system,
-    nothing is generated: ``{"similar_models": [{"id", "title", "reason"}],
-    "suggestion"}``. Refine it with ``refine_threat_model``, or retry with
-    ``force=True`` once the operator confirms it is distinct.
+    A paid act: without ``confirm_estimate=True`` nothing runs and it answers
+    ``{estimated: true, estimate, figures, next}`` (``whole``: the total).
+    Relay it; confirm only with the person's agreement or within the
+    workspace's allowance.
+
+    **Similar models:** where a model covers the system, nothing runs:
+    ``{"similar_models": [{"id", "title", "reason"}], "suggestion"}``.
+    Refine it with ``refine_threat_model``, or retry with ``force=True``
+    once the operator confirms it is distinct.
 
     **Saved first:** where the platform models what the system does, the
-    model is saved holding the description and generated from it later.
-    ``extracting: true`` (``model_id``, ``job``): its behaviour is extracted
-    in the background. ``needs_answers: true`` (``model_id``,
+    model is saved and generated later. ``extracting: true`` (``model_id``,
+    ``job``): its behaviour is being read. ``needs_answers: true`` (``model_id``,
     ``questions``): RELAY THE QUESTIONS TO THE PERSON and answer them with
     ``answer_behavioural_questions``. Then poll ``get_behavioural_model``
     until ``generation_ready`` is true and call
@@ -797,6 +799,7 @@ async def generate_threat_model(
             description it is refused (``resume_takes_no_description``).
         resume_job: The ``resume_job`` a stopped generation answered: resumes
             it, sent with the same arguments it was started with.
+        confirm_estimate: False (default) estimates; True generates.
     """
     if model_id.strip():
         if feature_description.strip():
@@ -806,9 +809,14 @@ async def generate_threat_model(
                 "and answers, so it takes no description. Call "
                 "generate_from_behavioural_model(model_id), or omit model_id to generate "
                 "a new model from this description.")
-        return await _resume_generation(model_id.strip(), ctx)
+        return await _resume_generation(model_id.strip(), ctx,
+                                        confirm_estimate=confirm_estimate,
+                                        resume_job=resume_job.strip())
     if not feature_description.strip():
         raise ToolError("feature_description is required: describe the feature or system.")
+    if not confirm_estimate and not resume_job.strip():
+        return await _generation_estimate("generate_threat_model", feature_description,
+                                          force_generate=force, parent_id=parent_id)
     progress = _StreamProgress(ctx)
     try:
         provenance = None
@@ -927,7 +935,8 @@ def _next_for_saved_model(model_id: str, *, extracting: bool) -> str:
              f"answer_behavioural_questions; then poll get_behavioural_model(model_id="
              f"{model_id!r}, view='status', wait_seconds=50)")
     return (f"{first}. Once generation_ready is true, call "
-            f"generate_from_behavioural_model(model_id={model_id!r}).")
+            f"generate_from_behavioural_model(model_id={model_id!r}) for its estimate, and "
+            "again with confirm_estimate=True once it is agreed.")
 
 
 def _generation_answer(result: Any) -> dict:
@@ -994,19 +1003,46 @@ def _generation_answer(result: Any) -> dict:
     }
 
 
-async def _resume_generation(model_id: str, ctx: Context) -> dict:
+async def _generation_estimate(tool: str, description: str = "", **asked) -> dict:
+    """What a generation would cost, as ``tool`` answers it before it is
+    confirmed. A refusal the generation would meet comes back as data."""
+    try:
+        estimate = await _get_client().estimate_generation(description, **asked)
+    except Exception as exc:
+        raise _api_error(exc) from exc
+    if estimate.get("generated") is False:
+        return estimate
+    return {
+        "estimated": True,
+        **({"model_id": asked["model_id"]} if asked.get("model_id") else {}),
+        "estimate": estimate.get("estimate"), "figures": estimate.get("figures"),
+        "next": ("Nothing ran. Relay the estimate; with the person's agreement, or within "
+                 f"the workspace's spending allowance, call {tool} again with the same "
+                 "arguments and confirm_estimate=True."),
+    }
+
+
+async def _resume_generation(model_id: str, ctx: Context, *, confirm_estimate: bool,
+                             resume_job: str = "") -> dict:
     """Generate ``model_id``, a model awaiting its first generation, from its
-    behavioural model, reporting the stream's progress. A refusal comes back
-    as data."""
+    behavioural model, reporting the stream's progress; its estimate alone
+    until confirmed. A refusal comes back as data."""
+    tool = "generate_from_behavioural_model"
+    if not confirm_estimate and not resume_job:
+        return await _generation_estimate(tool, model_id=model_id)
     progress = _StreamProgress(ctx)
     try:
         result = await _get_client().generate_from_behavioural_model(
-            model_id, on_progress=progress)
+            model_id, on_progress=progress,
+            **({"resume_job": resume_job} if resume_job else {}))
         await progress.complete()
         if isinstance(result, dict):
             return result
         return _generation_answer(result)
     except Exception as exc:
+        stopped = _stopped_answer(exc, tool=tool)
+        if stopped is not None:
+            return stopped
         raise _api_error(exc) from exc
 
 
@@ -1015,9 +1051,17 @@ async def generate_from_behavioural_model(
     server_version: str,
     model_id: str,
     ctx: Context,
+    confirm_estimate: bool = False,
+    resume_job: str = "",
 ) -> dict:
     """Generate the threat model of a model awaiting its first generation,
     from its behavioural model. Mutating; saves the model's next version.
+
+    A paid act: without ``confirm_estimate=True`` nothing runs and it answers
+    ``{estimated: true, estimate, figures, next}``. ``estimate.credits`` is
+    the fixed part, ``variable`` what each asset and attacker found adds,
+    ``whole`` the total at the usual counts. Relay it; confirm only with the
+    person's agreement or within the workspace's spending allowance.
 
     A generation where the platform models what the system does saves the
     model first (``generate_threat_model`` answers ``extracting`` or
@@ -1041,12 +1085,19 @@ async def generate_from_behavioural_model(
     whose version moves when it saves). A model that is not there is a 404
     error.
 
+    **Stopped** (balance or approved figure): ``{stopped: true, resume_job,
+    next}``. Follow ``next``; call again with ``resume_job``: no call made is
+    paid twice.
+
     Args:
         model_id: The model, as ``generate_threat_model`` returned it.
+        confirm_estimate: False (default) estimates; True generates.
+        resume_job: The ``resume_job`` a stopped generation answered.
     """
     if not model_id.strip():
         raise ToolError("model_id is required.")
-    return await _resume_generation(model_id.strip(), ctx)
+    return await _resume_generation(model_id.strip(), ctx, confirm_estimate=confirm_estimate,
+                                    resume_job=resume_job.strip())
 
 
 @mcp.tool()
@@ -8770,6 +8821,10 @@ async def answer_behavioural_questions(
             raise ToolError("premise is true or false.")
         if premise and disposition != "fact":
             raise ToolError("premise applies only to a fact.")
+        if premise and structured is not None:
+            raise ToolError("a structured value is applied at once as the owner's own "
+                            "statement, so it is never a premise: send the words alone with "
+                            "premise and beyond_structure, or the value without premise.")
         beyond = a.get("beyond_structure")
         if beyond is not None and not isinstance(beyond, bool):
             raise ToolError("beyond_structure is true or false.")
@@ -8975,6 +9030,63 @@ async def remove_behavioural_element(
             element_id.strip())
     except Exception as exc:
         raise _api_error(exc) from exc
+
+
+@mcp.tool()
+@_judgment
+async def mark_behavioural_premise(
+    server_version: str,
+    model_id: str,
+    answer_id: str,
+    premise: bool = True,
+    dry_run: bool = False,
+    evidence: str = "",
+) -> dict:
+    """Mark a fact already recorded on a behavioural model a premise: taken on
+    the owner's behalf, not their statement. Mutating; creates a model
+    version, none where it already reads so.
+
+    Use it where an answer was recorded as the owner's and the owner never
+    said it, a structured answer included (which cannot be ``replaces``d). A
+    premise is held as true, shown apart for a person to confirm, and never
+    grounds a removal. ``premise=False`` clears the mark: only the owner
+    confirming the fact warrants it.
+
+    The assets and attackers the answer bears on are checked again, charged
+    to you. ``dry_run=True`` first: it writes nothing and answers whether the
+    mark changes and the most those checks cost (``follow_on``). Relay it.
+
+    Refused 422 ``premise_narrows`` while the answer still restricts the
+    model, naming each part in ``parts``: edit each element with
+    ``edit_behavioural_element`` to hold only what its owner states, then
+    mark the answer. Refused 422 ``not_a_fact`` for a dismissal or a
+    confirmation.
+
+    A program's mark is a judgment: refused with 403 and an ``escalation_id``
+    and parked for a person unless the workspace delegates
+    ``behavioural_model_answered``. Do not retry: report the
+    ``escalation_id``.
+
+    Args:
+        model_id: ID of the threat model.
+        answer_id: The answer's id, from ``get_behavioural_model`` with
+            ``view="answers"``.
+        premise: True (default) marks it a premise; False clears the mark.
+        dry_run: Answer what the mark would do and cost, writing nothing.
+    """
+    if not answer_id.strip():
+        raise ToolError("answer_id is required.")
+    try:
+        out = _dump(await _get_client().mark_behavioural_premise(
+            model_id, answer_id.strip(), premise, dry_run))
+    except Exception as exc:
+        raise _api_error(exc) from exc
+    if dry_run:
+        return out
+    # What the mark did, never the whole model.
+    return {"model_id": out.get("model_id") or model_id,
+            "model_version": out.get("model_version"), "answer_id": answer_id.strip(),
+            "premise": premise, "changed": out.get("changed", True)}
 
 
 @mcp.tool()

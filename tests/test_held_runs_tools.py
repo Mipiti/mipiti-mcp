@@ -1,4 +1,4 @@
-"""A refine is estimated before it runs; a generation or refine that stopped
+"""A generation or refine is estimated before it runs; one that stopped
 for what it may spend comes back as data naming how to resume it; a held run
 is approved more of only once confirmed."""
 
@@ -59,9 +59,82 @@ async def test_a_stopped_refine_is_data_naming_its_resume(monkeypatch) -> None:
 async def test_a_stop_for_the_balance_says_to_add_credits(monkeypatch) -> None:
     stop = dict(_STOP, code="insufficient_credits")
     _client(monkeypatch, generate_threat_model=AsyncMock(side_effect=StreamStopped(stop)))
-    out = await server.generate_threat_model("v", "A login page", _Ctx())
+    out = await server.generate_threat_model("v", "A login page", _Ctx(),
+                                             confirm_estimate=True)
     assert out["stopped"] is True and "add credits" in out["next"]
     assert "generate_threat_model" in out["next"]
+
+
+_ESTIMATE = {"estimate_only": True, "action": "generate_threat_model",
+             "estimate": {"credits": 60.0, "whole": 180.0, "sufficient": True,
+                          "variable": [{"per": "asset", "credits": 5.0}]},
+             "figures": {"expected": 180.0, "approved": 270.0, "largest": 12.0}}
+
+
+@pytest.mark.asyncio
+async def test_a_generation_without_confirmation_is_only_estimated(monkeypatch) -> None:
+    mock = _client(monkeypatch, estimate_generation=_ESTIMATE, generate_threat_model={},
+                   generate_from_behavioural_model={})
+    out = await server.generate_threat_model("v", "A login page", _Ctx(), force=True,
+                                             parent_id="tm-0")
+    assert out["estimated"] is True and "generate_threat_model" in out["next"]
+    assert out["estimate"] == _ESTIMATE["estimate"] and out["figures"] == _ESTIMATE["figures"]
+    mock.estimate_generation.assert_awaited_once_with(
+        "A login page", force_generate=True, parent_id="tm-0")
+    out = await server.generate_from_behavioural_model("v", " tm-1 ", _Ctx())
+    assert out["estimated"] is True and out["model_id"] == "tm-1"
+    assert "generate_from_behavioural_model" in out["next"]
+    mock.estimate_generation.assert_awaited_with("", model_id="tm-1")
+    out = await server.generate_threat_model("v", "", _Ctx(), model_id="tm-1")
+    assert out["estimated"] is True
+    mock.generate_threat_model.assert_not_called()
+    mock.generate_from_behavioural_model.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_estimate_the_generation_would_be_refused_is_the_refusal(monkeypatch) -> None:
+    refusal = {"generated": False, "http_status": 409, "code": "not_awaiting_generation"}
+    _client(monkeypatch, estimate_generation=refusal)
+    assert await server.generate_from_behavioural_model("v", "tm-1", _Ctx()) == refusal
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_generation_from_the_behavioural_model_resumes(monkeypatch) -> None:
+    from mipiti_mcp.types import ChatResponse
+    mock = _client(monkeypatch, estimate_generation=_ESTIMATE,
+                   generate_from_behavioural_model=AsyncMock(side_effect=StreamStopped(_STOP)))
+    out = await server.generate_from_behavioural_model("v", "tm-1", _Ctx(),
+                                                       confirm_estimate=True)
+    assert out["stopped"] is True and "resume_job='job-7'" in out["next"]
+    assert "generate_from_behavioural_model" in out["next"]
+    mock.generate_from_behavioural_model = AsyncMock(return_value=ChatResponse(content="c"))
+    await server.generate_from_behavioural_model("v", "tm-1", _Ctx(), resume_job="job-7")
+    assert mock.generate_from_behavioural_model.await_args.kwargs["resume_job"] == "job-7"
+    mock.estimate_generation.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked,body", [
+    ({"feature_description": "A login page", "force_generate": True, "parent_id": "tm-0"},
+     {"force_generate": True, "parent_id": "tm-0"}),
+    ({"model_id": "tm-1"}, {"model_id": "tm-1", "resume": True}),
+])
+async def test_the_client_estimates_the_generation_it_would_send(asked, body) -> None:
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json=_ESTIMATE)
+
+    client = MipitiClient(api_key="k", api_url="http://test")
+    client._client = httpx.AsyncClient(base_url="http://test",
+                                       transport=httpx.MockTransport(handler))
+    assert await client.estimate_generation(**asked) == _ESTIMATE
+    assert seen["url"] == "http://test/api/model/stream?estimate_only=true"
+    messages = seen["body"].pop("messages")
+    assert (asked.get("feature_description") or "tm-1") in messages[0]["content"]
+    assert seen["body"] == {"intent": "generate", **body}
 
 
 @pytest.mark.asyncio
