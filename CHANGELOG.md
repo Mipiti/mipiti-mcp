@@ -9,6 +9,18 @@ Every merged change is released: a version's section is written by its
 release, from the changelog entry in the description of each pull request it
 ships.
 
+## [0.130.0] - 2026-12-31
+
+### Added
+
+- **Added:** `mark_behavioural_premise` marks a recorded fact as taken on the owner's behalf, or clears the mark, with a dry run giving its cost. It needs a server that offers the preview. (#457)
+- **Added:** `generate_from_behavioural_model` takes `resume_job`, to go on with a generation that stopped for what it may spend. (#457)
+
+### Changed
+
+- **Breaking:** `generate_threat_model` and `generate_from_behavioural_model` answer an estimate and start only with `confirm_estimate=True`. (#457)
+- **Changed:** a structured answer sent as a premise is refused before the call, saying what to send instead. (#457)
+
 ## [0.129.0] - 2026-12-30
 
 ### Added
