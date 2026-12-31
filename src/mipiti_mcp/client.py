@@ -716,6 +716,7 @@ class MipitiClient:
         self,
         model_id: str,
         on_progress: ProgressCallback | None = None,
+        resume_job: str | None = None,
     ) -> GenerateResult | ChatResponse | dict:
         """Generate the threat model of ``model_id``, a model awaiting its
         first generation, from its stored description and the answers to its
@@ -723,7 +724,8 @@ class MipitiClient:
         ``intent: "generate"``, ``model_id`` and ``resume: true``. It takes no
         description. Saves the model's next version and returns a
         ``GenerateResult``; a ``ChatResponse`` carrying ``needs_answers`` when
-        it stopped on questions.
+        it stopped on questions. ``resume_job``: resume the generation of that
+        job, stopped at its payer's balance or its approved figure.
 
         A refusal is an answer, not an error: 409 (the model does not await
         its first generation, ``not_awaiting_generation``, or another
@@ -737,13 +739,12 @@ class MipitiClient:
         # any record of it.
         try:
             data = await self._stream_model(
-                [{"role": "user", "content": (
-                    f"Generate the threat model of model {model_id} from its "
-                    "behavioural model.")}],
+                [{"role": "user", "content": self._resume_message(model_id)}],
                 model_id=model_id,
                 on_progress=on_progress,
                 intent="generate",
                 resume=True,
+                resume_job=resume_job,
             )
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 409:
@@ -751,6 +752,43 @@ class MipitiClient:
                         **self._refusal(exc.response)}
             raise
         return self._stream_answer(data)
+
+    @staticmethod
+    def _resume_message(model_id: str) -> str:
+        return f"Generate the threat model of model {model_id} from its behavioural model."
+
+    async def estimate_generation(
+        self,
+        feature_description: str = "",
+        *,
+        model_id: str = "",
+        force_generate: bool = False,
+        parent_id: str | None = None,
+    ) -> dict:
+        """What a generation would cost, and the figures the run would be held
+        to: POST /api/model/stream with ``estimate_only=true``, of a new model
+        from ``feature_description``, or of ``model_id``, a model awaiting its
+        first generation. Nothing is called or written. A 409 comes back as
+        :meth:`generate_from_behavioural_model` returns one."""
+        body: dict[str, Any] = {
+            "messages": [{"role": "user", "content": (
+                self._resume_message(model_id) if model_id else feature_description)}],
+            "intent": "generate",
+        }
+        if model_id:
+            body.update(model_id=model_id, resume=True)
+        if force_generate:
+            body["force_generate"] = True
+        if parent_id:
+            body["parent_id"] = parent_id
+        try:
+            return await self._post("/api/model/stream", body,
+                                    params={"estimate_only": "true"})
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:
+                return {"generated": False, "http_status": 409,
+                        **self._refusal(exc.response)}
+            raise
 
     async def refine_threat_model(
         self,
@@ -3920,6 +3958,23 @@ class MipitiClient:
             self._behavioural(model_id, "/elements/remove"),
             {"collection": collection, "element_id": element_id},
         )
+
+    async def mark_behavioural_premise(
+        self, model_id: str, answer_id: str, premise: bool, dry_run: bool = False,
+    ) -> dict:
+        """POST /api/models/{model_id}/behavioural-model/premise/preview, then,
+        unless ``dry_run``, POST .../premise.
+
+        The preview writes nothing: it answers what the mark would do and
+        cost, refused as the mark is. The mark, or its clearing, creates a
+        model version, none where the fact already reads so. A server with no
+        preview answers 404, and nothing is then marked.
+        """
+        body = {"clarification_id": answer_id, "premise": premise}
+        preview = await self._post(self._behavioural(model_id, "/premise/preview"), body)
+        if dry_run:
+            return preview
+        return await self._post(self._behavioural(model_id, "/premise"), body)
 
     async def release_behavioural_element(
         self, model_id: str, collection: str, element_id: str,

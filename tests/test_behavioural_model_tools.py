@@ -839,7 +839,7 @@ async def test_a_generation_saved_first_returns_the_model_and_its_job() -> None:
     ctx = AsyncMock()
     with patch("mipiti_mcp.server._get_client", return_value=client):
         out = await server.generate_threat_model(
-            server_version="0", feature_description="desc", ctx=ctx)
+            server_version="0", feature_description="desc", ctx=ctx, confirm_estimate=True)
     assert out["extracting"] is True and out["generated"] is False
     assert (out["model_id"], out["job"]["state"]) == ("tm-9", "queued")
 
@@ -1328,7 +1328,7 @@ async def test_generating_from_the_behavioural_model_returns_the_generation() ->
     client = _client(generate_from_behavioural_model=result)
     with patch("mipiti_mcp.server._get_client", return_value=client):
         out = await server.generate_from_behavioural_model(
-            server_version="0", model_id=" tm-1 ", ctx=AsyncMock())
+            server_version="0", model_id=" tm-1 ", ctx=AsyncMock(), confirm_estimate=True)
     assert client.generate_from_behavioural_model.await_args.args == ("tm-1",)
     assert (out["model_id"], out["version"], out["controls_status"]) == \
         ("tm-1", 2, "proposed")
@@ -1341,11 +1341,76 @@ async def test_a_refused_generation_from_the_behavioural_model_is_data() -> None
     client = _client(generate_from_behavioural_model=refusal)
     with patch("mipiti_mcp.server._get_client", return_value=client):
         out = await server.generate_from_behavioural_model(
-            server_version="0", model_id="tm-1", ctx=AsyncMock())
+            server_version="0", model_id="tm-1", ctx=AsyncMock(), confirm_estimate=True)
         with pytest.raises(ToolError, match="model_id"):
             await server.generate_from_behavioural_model(
                 server_version="0", model_id=" ", ctx=AsyncMock())
     assert out == refusal
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_marking_a_stored_fact_a_premise_answers_what_it_did(mock_env: None) -> None:
+    whole = {"model_id": "tm-1", "model_version": 12,
+             "ir": {"actions": [{"id": "a" * 20} for _ in range(500)]}}
+    preview = {"model_id": "tm-1", "dry_run": True, "changed": True,
+               "follow_on": {"entity_checks_at_most": 6, "credits_at_most": 46.8}}
+    asked = respx.post(BASE + "/premise/preview").mock(
+        return_value=httpx.Response(200, json=preview))
+    route = respx.post(BASE + "/premise").mock(return_value=httpx.Response(200, json=whole))
+    assert await server.mark_behavioural_premise(
+        server_version="x", model_id="tm-1", answer_id="cl-1", dry_run=True) == preview
+    assert _body(asked) == {"clarification_id": "cl-1", "premise": True}
+    assert not route.called
+    out = await server.mark_behavioural_premise(
+        server_version="x", model_id="tm-1", answer_id=" cl-1 ")
+    assert _body(route) == {"clarification_id": "cl-1", "premise": True}
+    assert out == {"model_id": "tm-1", "model_version": 12, "answer_id": "cl-1",
+                   "premise": True, "changed": True}
+    route.mock(return_value=httpx.Response(200, json={**whole, "changed": False}))
+    out = await server.mark_behavioural_premise(
+        server_version="x", model_id="tm-1", answer_id="cl-1", premise=False)
+    assert _body(route) == {"clarification_id": "cl-1", "premise": False}
+    assert out["changed"] is False and out["premise"] is False
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_a_server_with_no_preview_marks_nothing(mock_env: None, dry_run: bool) -> None:
+    respx.post(BASE + "/premise/preview").mock(
+        return_value=httpx.Response(404, json={"detail": "Not Found"}))
+    mark = respx.post(BASE + "/premise").mock(return_value=httpx.Response(200, json={}))
+    with pytest.raises(ToolError, match="404"):
+        await server.mark_behavioural_premise(
+            server_version="x", model_id="tm-1", answer_id="cl-1", dry_run=dry_run)
+    assert not mark.called
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_mark_the_model_refuses_names_the_parts_to_edit(mock_env: None) -> None:
+    respx.post(BASE + "/premise/preview").mock(return_value=httpx.Response(422, json={"detail": {
+        "code": "premise_narrows", "message": "cl-1 restricts the model (store readers)",
+        "parts": [{"collection": "state_elements", "element": "store", "key": "readers"}]}}))
+    with pytest.raises(ToolError, match="premise_narrows"):
+        await server.mark_behavioural_premise(
+            server_version="x", model_id="tm-1", answer_id="cl-1")
+
+
+@pytest.mark.asyncio
+async def test_a_structured_premise_is_refused_before_the_call() -> None:
+    client = _client()
+    with patch("mipiti_mcp.server._get_client", return_value=client):
+        with pytest.raises(ToolError, match="never a premise"):
+            await server.answer_behavioural_questions(
+                server_version="0", model_id="tm-1", answers=json.dumps([
+                    {"question_id": "q1", "structured": {"zone": "z"}, "premise": True}]))
+        with pytest.raises(ToolError, match="answer_id"):
+            await server.mark_behavioural_premise(
+                server_version="0", model_id="tm-1", answer_id=" ")
+    client.answer_behavioural_questions.assert_not_awaited()
+    client.mark_behavioural_premise.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1433,7 +1498,8 @@ async def test_a_generation_stopped_on_questions_returns_them() -> None:
     client = _client(generate_threat_model=stopped)
     with patch("mipiti_mcp.server._get_client", return_value=client):
         out = await server.generate_threat_model(
-            server_version="0", feature_description="desc", ctx=AsyncMock())
+            server_version="0", feature_description="desc", ctx=AsyncMock(),
+            confirm_estimate=True)
     next_step = out.pop("next")
     assert out == {"generated": False, "needs_answers": True, "model_id": "tm-9",
                    "version": 1, "questions": questions, "message": "answer these"}
@@ -1451,7 +1517,8 @@ async def test_a_model_saved_extracting_names_the_tool_that_generates_it() -> No
     client = _client(generate_threat_model=saved)
     with patch("mipiti_mcp.server._get_client", return_value=client):
         out = await server.generate_threat_model(
-            server_version="0", feature_description="desc", ctx=AsyncMock())
+            server_version="0", feature_description="desc", ctx=AsyncMock(),
+            confirm_estimate=True)
     assert "view='status', wait_seconds=50" in out["next"]
     assert "generate_from_behavioural_model(model_id='tm-9')" in out["next"]
 
@@ -1480,9 +1547,10 @@ async def test_a_model_id_alone_generates_from_the_behavioural_model() -> None:
     with patch("mipiti_mcp.server._get_client", return_value=client):
         out = await server.generate_threat_model(
             server_version="0", feature_description="", ctx=AsyncMock(),
-            model_id=" tm-9 ")
+            model_id=" tm-9 ", confirm_estimate=True)
         await server.generate_threat_model(
-            server_version="0", feature_description="desc", ctx=AsyncMock())
+            server_version="0", feature_description="desc", ctx=AsyncMock(),
+            confirm_estimate=True)
     assert client.generate_from_behavioural_model.await_args.args == ("tm-9",)
     assert "model_id" not in client.generate_threat_model.await_args.kwargs
     assert out == {"generated": False, "message": "c"}

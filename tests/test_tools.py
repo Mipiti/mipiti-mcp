@@ -725,7 +725,8 @@ class TestGenerateThreatModel:
         mock = _mock_client()
         ctx = _mock_ctx()
         with _patch_client(mock):
-            result = await generate_threat_model(server_version="0", feature_description="User login", ctx=ctx)
+            result = await generate_threat_model(server_version="0", feature_description="User login",
+                                                 ctx=ctx, confirm_estimate=True)
         assert result["model_id"] == "tm-001"
         assert result["asset_count"] == 2
         mock.generate_threat_model.assert_awaited_once()
@@ -745,7 +746,7 @@ class TestGenerateThreatModel:
         ctx = _mock_ctx()
         with _patch_client(mock):
             result = await generate_threat_model(
-                server_version="0", feature_description="x", ctx=ctx)
+                server_version="0", feature_description="x", ctx=ctx, confirm_estimate=True)
         assert result["governor"] == gov
 
     @pytest.mark.asyncio
@@ -754,7 +755,7 @@ class TestGenerateThreatModel:
         ctx = _mock_ctx()
         with _patch_client(mock):
             result = await generate_threat_model(
-                server_version="0", feature_description="x", ctx=ctx)
+                server_version="0", feature_description="x", ctx=ctx, confirm_estimate=True)
         assert "governor" not in result
 
     @pytest.mark.asyncio
@@ -792,6 +793,7 @@ class TestGenerateThreatModel:
             with pytest.raises(Exception) as ei:
                 await generate_threat_model(
                     server_version="0", feature_description="User login", ctx=ctx,
+                    confirm_estimate=True,
                 )
         assert "not saved" in str(ei.value).lower()
 
@@ -811,7 +813,7 @@ class TestGenerateThreatModel:
             result = await generate_threat_model(
                 server_version="0",
                 feature_description="User login",
-                ctx=ctx,
+                ctx=ctx, confirm_estimate=True,
             )
         assert "similar_models" in result
         assert result["similar_models"][0]["id"] == "tm-existing"
@@ -829,7 +831,7 @@ class TestGenerateThreatModel:
             await generate_threat_model(
                 server_version="0",
                 feature_description="User login",
-                ctx=ctx,
+                ctx=ctx, confirm_estimate=True,
                 force=True,
             )
         call_kwargs = mock.generate_threat_model.await_args.kwargs
@@ -845,7 +847,7 @@ class TestGenerateThreatModel:
             await generate_threat_model(
                 server_version="0",
                 feature_description="Child service",
-                ctx=ctx,
+                ctx=ctx, confirm_estimate=True,
                 parent_id="tm-parent",
             )
         call_kwargs = mock.generate_threat_model.await_args.kwargs
@@ -860,7 +862,7 @@ class TestGenerateThreatModel:
             await generate_threat_model(
                 server_version="0",
                 feature_description="Flat service",
-                ctx=ctx,
+                ctx=ctx, confirm_estimate=True,
             )
         call_kwargs = mock.generate_threat_model.await_args.kwargs
         assert call_kwargs.get("parent_id") is None
@@ -1005,7 +1007,7 @@ class TestProgressChannelClosed:
             result = await generate_threat_model(
                 server_version="0",
                 feature_description="Test feature",
-                ctx=ctx,
+                ctx=ctx, confirm_estimate=True,
             )
         assert result["model_id"] == "tm-001"
 
@@ -5868,7 +5870,7 @@ class TestControlGenerationStatus:
         ctx = _mock_ctx()
         with _patch_client(mock):
             out = await generate_threat_model(
-                server_version="0", feature_description="x", ctx=ctx)
+                server_version="0", feature_description="x", ctx=ctx, confirm_estimate=True)
         assert out["controls_status"] == "proposed"
         assert out["controls_expected"] == 4
         assert out["proposal"] == proposal
@@ -5879,7 +5881,7 @@ class TestControlGenerationStatus:
         ctx = _mock_ctx()
         with _patch_client(mock):
             out = await generate_threat_model(
-                server_version="0", feature_description="x", ctx=ctx)
+                server_version="0", feature_description="x", ctx=ctx, confirm_estimate=True)
         assert "controls_status" not in out
 
 
@@ -6496,6 +6498,7 @@ class TestGenerateThreatModelProvenance:
         with _patch_client(mock):
             await generate_threat_model(
                 server_version="0", feature_description="x", ctx=_mock_ctx(),
+                confirm_estimate=True,
                 provenance_kind="code",
                 provenance_repo_url="https://github.com/org/repo",
                 provenance_commit_sha="abc123", provenance_ref="main")
@@ -6510,7 +6513,8 @@ class TestGenerateThreatModelProvenance:
         mock = _mock_client()
         with _patch_client(mock):
             await generate_threat_model(
-                server_version="0", feature_description="x", ctx=_mock_ctx())
+                server_version="0", feature_description="x", ctx=_mock_ctx(),
+                confirm_estimate=True)
         assert mock.generate_threat_model.await_args.kwargs["provenance"] is None
 
 
